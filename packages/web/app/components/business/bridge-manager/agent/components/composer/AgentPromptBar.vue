@@ -54,7 +54,7 @@ defineExpose({ focus: () => input.value?.focus() })
                 />{{ t('bridge.conversation.inProgress') }}</span>
             </div>
             <form
-                class="rounded-2xl border border-border/70 bg-card p-2 shadow-sm transition-[border-color,box-shadow] hover:border-border focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/10"
+                class="rounded-[20px] border border-border/70 bg-card p-2 shadow-sm transition-[border-color,box-shadow] hover:border-border focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/10"
                 @submit.prevent="canSend && send()"
             >
                 <textarea

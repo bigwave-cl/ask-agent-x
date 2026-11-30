@@ -73,7 +73,7 @@ onBeforeUnmount(() => { generation++ })
                 :aria-label="`${t('bridge.rename')} · ${title}`"
                 @click="edit"
             >
-                <h1 class="truncate text-sm font-semibold leading-[22px]">
+                <h1 class="cn-font-heading truncate text-[22px] font-semibold leading-tight lg:text-[28px]">
                     {{ title }}
                 </h1><Icon
                     name="askx-actions:edit"
@@ -82,7 +82,7 @@ onBeforeUnmount(() => { generation++ })
             </button>
             <h1
                 v-else
-                class="truncate text-sm font-semibold leading-[22px]"
+                class="cn-font-heading truncate text-[22px] font-semibold leading-tight lg:text-[28px]"
             >
                 {{ t('bridge.newSession') }}
             </h1>
