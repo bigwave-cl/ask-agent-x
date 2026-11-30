@@ -7,7 +7,6 @@ import BusBridgeComposer from './components/composer/AgentPromptBar.vue'
 const props = defineProps<{
     /** 当前会话标题。 */ title: string
     /** 群组展示名称。 */ groupName?: string
-    /** 项目展示名称。 */ projectName?: string
     /** 当前绑定是否只读。 */ readOnly: boolean
     /** 将标题提交给目录 owner。 */ rename: (name: string) => Promise<boolean>
 }>()
@@ -32,7 +31,6 @@ defineExpose({ focus: () => composer.value?.focus() })
         <BusBridgeComposer
             ref="composer"
             :read-only="readOnly"
-            :project-name="projectName"
             @settings="emit('settings')"
         >
             <template

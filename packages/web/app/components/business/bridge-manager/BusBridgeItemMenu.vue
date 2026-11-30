@@ -66,10 +66,9 @@ async function allow(): Promise<boolean> {
     const current = generation
     return await requireRunning() && active && current === generation
 }
-/** 受控展开，禁止触发器先行打开菜单。 */
-async function updateOpen(value: boolean): Promise<void> {
-    if (!value) { menuOpen.value = false; return }
-    if (await allow()) { menuOpen.value = true }
+/** 同步切换菜单；具体动作仍由原服务准入流程核验。 */
+function updateOpen(value: boolean): void {
+    menuOpen.value = value && active && !props.disabled
 }
 /** 从项目菜单进入群关联设置。 */
 async function settings(): Promise<void> {

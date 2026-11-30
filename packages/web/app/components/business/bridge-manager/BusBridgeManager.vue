@@ -11,6 +11,7 @@ import Button from '@/components/ui/button/Button.vue'
 import Tooltip from '@/components/ui/tooltip/Tooltip.vue'
 import TooltipTrigger from '@/components/ui/tooltip/TooltipTrigger.vue'
 import TooltipContent from '@/components/ui/tooltip/TooltipContent.vue'
+import Skeleton from '@/components/ui/skeleton/Skeleton.vue'
 import ScrollArea from '@/components/ui/scroll-area/ScrollArea.vue'
 import { useBridgeSidebarGroupPreferences } from '@/composables/useBridgeSidebarGroupPreferences'
 import { useBridgeProjectSettings } from '@/composables/useBridgeProjectSettings'
@@ -24,7 +25,7 @@ const { t } = useI18n()
 /** 群项目设置统一动态入口。 */
 const { openProjectSettings } = useBridgeProjectSettings()
 /** 统一目录与身份选择 owner。 */
-const { sidebarGroups, newSessionGroups, selectedChatId, selectedProjectPath, selectedThreadId, selectedGroup, selectedProjectEntry, selectedProject, selectedThread, loadCatalog, selectThread: selectCatalogThread, selectNewThread, archiveThread, updateThreadTitle, acceptThread: acceptCatalogThread } = useBridgeCatalog()
+const { sidebarGroups, catalogLoaded, catalogError, newSessionGroups, selectedChatId, selectedProjectPath, selectedThreadId, selectedGroup, selectedProjectEntry, selectedThread, loadCatalog, selectThread: selectCatalogThread, selectNewThread, archiveThread, updateThreadTitle, acceptThread: acceptCatalogThread } = useBridgeCatalog()
 /** 群组层的本地排序与展开偏好，不改变目录本身。 */
 const { orderedGroups, isGroupOpen, setGroupOpen } = useBridgeSidebarGroupPreferences(sidebarGroups)
 /** 一次性拦截拖拽合成点击；新的真实手势或键盘操作立即解除。 */
@@ -77,13 +78,12 @@ const canCompose = computed(() => Boolean(selectedProjectEntry.value?.active && 
 /** 服务状态的可访问说明。 */
 const statusLabel = computed(() => t(statusIndicator.value.labelKey))
 
-/** 选择会话；历史项目保持只读。 */
-async function selectThread(group: { chatId: string }, entry: Pick<BridgeCatalogProjectView, 'project' | 'available' | 'active'>, thread: BridgeCatalogThreadView): Promise<void> {
-    /** 当前会话选择意图。 */
-    const current = ++navigationGeneration
+/** 同步选择会话并使旧导航意图失效；历史项目保持只读。 */
+function selectThread(group: { chatId: string }, entry: Pick<BridgeCatalogProjectView, 'project' | 'available' | 'active'>, thread: BridgeCatalogThreadView): void {
+    navigationGeneration++
     if (!entry.available) { toast.error(t('bridge.projectUnavailableHint')); return }
-    if (!await requireRunning() || !active || current !== navigationGeneration) return
-    if (!selectCatalogThread(group.chatId, entry.project.path, thread.id)) return
+    if (!active) return
+    selectCatalogThread(group.chatId, entry.project.path, thread.id)
 }
 
 /** 等待输入栏装配后聚焦，过期导航不能抢焦点。 */
@@ -208,7 +208,51 @@ onUnmounted(() => { active = false; navigationGeneration++ })
                         <Icon name="askx-actions:add" />
                     </Button>
                 </header>
+                <div
+                    v-if="!catalogLoaded && !catalogError"
+                    class="min-h-0 flex-1 space-y-6 overflow-hidden px-5 py-4"
+                    aria-busy="true"
+                >
+                    <div
+                        v-for="index in 3"
+                        :key="index"
+                        class="space-y-3"
+                        aria-hidden="true"
+                    >
+                        <Skeleton class="h-5 w-3/4" />
+                        <div class="ml-3 space-y-3 border-l pl-3">
+                            <Skeleton class="h-4 w-2/3" />
+                            <Skeleton class="ml-3 h-4 w-3/4" />
+                            <Skeleton class="ml-3 h-4 w-1/2" />
+                        </div>
+                    </div>
+                </div>
+                <div
+                    v-else-if="!catalogLoaded"
+                    class="flex min-h-0 flex-1 items-center justify-center p-5 text-center text-sm text-muted-foreground"
+                    role="alert"
+                >
+                    {{ catalogError }}
+                </div>
+                <div
+                    v-else-if="!sidebarGroups.length"
+                    class="flex min-h-0 flex-1 items-center justify-center p-5 text-center"
+                >
+                    <div>
+                        <Icon
+                            name="askx-objects:users"
+                            class="mx-auto mb-2 size-6 text-muted-foreground"
+                        />
+                        <p class="text-sm font-medium">
+                            {{ t('bridge.noGroups') }}
+                        </p>
+                        <p class="mt-1 text-xs text-muted-foreground">
+                            {{ t('bridge.emptyGroupHint') }}
+                        </p>
+                    </div>
+                </div>
                 <ScrollArea
+                    v-else
                     class="min-h-0 flex-1"
                     viewport-class="px-3 py-4"
                 >
@@ -397,21 +441,6 @@ onUnmounted(() => { active = false; navigationGeneration++ })
                                 </div>
                             </template>
                         </CsDraggable>
-                        <div
-                            v-if="!sidebarGroups.length"
-                            class="rounded-xl border border-dashed p-5 text-center"
-                        >
-                            <Icon
-                                name="askx-objects:users"
-                                class="mx-auto mb-2 size-6 text-muted-foreground"
-                            />
-                            <p class="text-sm font-medium">
-                                {{ t('bridge.noGroups') }}
-                            </p>
-                            <p class="mt-1 text-xs text-muted-foreground">
-                                {{ t('bridge.emptyGroupHint') }}
-                            </p>
-                        </div>
                     </div>
                 </ScrollArea>
             </aside>
@@ -420,7 +449,6 @@ onUnmounted(() => { active = false; navigationGeneration++ })
                 ref="conversationPanel"
                 :title="selectedThread?.title || t('bridge.newSession')"
                 :group-name="selectedGroup?.name"
-                :project-name="selectedProject?.name"
                 :read-only="readOnly"
                 :rename="renameConversation"
                 @settings="openSettings"

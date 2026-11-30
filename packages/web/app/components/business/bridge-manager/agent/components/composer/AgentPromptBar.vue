@@ -5,7 +5,7 @@ import { useProvidedAgentCore } from '../../core/useAgentCore'
 /** 输入草稿与提交动作统一由 Core 持有。 */
 const { draft, submitting, running, canStop, canCompose, connection, send, interrupt } = useProvidedAgentCore()
 /** 页面只传入展示上下文。 */
-defineProps<{ /** 当前绑定为只读时显示提示。 */ readOnly: boolean, /** 当前项目展示名称。 */ projectName?: string }>()
+defineProps<{ /** 当前绑定为只读时显示提示。 */ readOnly: boolean }>()
 /** 服务设置交给外部导航。 */
 const emit = defineEmits<{ settings: [] }>()
 /** DOM 输入及输入法状态。 */
@@ -36,16 +36,11 @@ defineExpose({ focus: () => input.value?.focus() })
 <template>
     <div class="shrink-0 px-3 pb-3 pt-2 sm:px-6 sm:pb-5">
         <div class="mx-auto max-w-3xl">
-            <div class="mb-2 flex min-h-5 items-center justify-between gap-3 px-1 text-[11px] text-muted-foreground">
-                <slot name="context">
-                    <span
-                        v-if="projectName"
-                        class="flex min-w-0 items-center gap-1.5 truncate"
-                    ><Icon
-                        name="askx-objects:folder"
-                        class="shrink-0"
-                    />{{ projectName }}</span><span v-else />
-                </slot>
+            <div
+                v-if="$slots.context || connection !== 'connected' || running"
+                class="mb-2 flex min-h-5 items-center justify-between gap-3 px-1 text-[11px] text-muted-foreground"
+            >
+                <slot name="context" />
                 <span
                     v-if="connection !== 'connected'"
                     class="flex items-center gap-1.5"

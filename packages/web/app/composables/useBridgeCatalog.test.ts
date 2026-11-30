@@ -27,6 +27,70 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
 describe('useBridgeCatalog', () => {
+    it('首次失败后的 dirty 重试期间清空旧错误并保持加载态', async () => {
+        /** 首轮请求的失败入口。 */
+        let rejectFirst!: (error: Error) => void
+        /** 第二轮请求的完成入口。 */
+        let resolveRetry!: (value: BridgeSessionCatalog) => void
+        /** 首轮目录请求。 */
+        const first = new Promise<BridgeSessionCatalog>((_resolve, reject) => { rejectFirst = reject })
+        /** 暂停第二轮以检查重试中的展示状态。 */
+        const retry = new Promise<BridgeSessionCatalog>(resolve => { resolveRetry = resolve })
+        /** 目录请求轮次，项目读取始终立即成功。 */
+        let reads = 0
+        vi.stubGlobal('$fetch', vi.fn((url: string) => url.endsWith('/catalog') ? (++reads === 1 ? first : retry) : Promise.resolve({ projects: [] })))
+        /** 当前页面目录。 */
+        const owner = useBridgeCatalog()
+        hooks.mounted[0]!()
+        /** 读取期间再次刷新，要求失败后继续下一轮。 */
+        const loading = owner.loadCatalog()
+        rejectFirst(new Error('offline'))
+        await vi.waitFor(() => expect(reads).toBe(2))
+        expect(owner.catalogLoaded.value).toBe(false)
+        expect(owner.catalogLoading.value).toBe(true)
+        expect(owner.catalogError.value).toBe('')
+        resolveRetry({ revision: 4, groups: [] })
+        await loading
+        expect(owner.catalogLoaded.value).toBe(true)
+        expect(owner.catalogLoading.value).toBe(false)
+        expect(owner.catalogError.value).toBe('')
+        expect(owner.catalog.value.revision).toBe(4)
+    })
+
+    it('首次成功前区分等待和失败，确认空目录后后台刷新不丢失快照', async () => {
+        /** 当前页面目录，SSR 尚未确认空目录。 */
+        const owner = useBridgeCatalog()
+        expect(owner.catalogLoaded.value).toBe(false)
+        expect(owner.catalogError.value).toBe('')
+        vi.stubGlobal('$fetch', vi.fn(async () => { throw new Error('offline') }))
+        hooks.mounted[0]!()
+        await owner.loadCatalog()
+        expect(owner.catalogLoaded.value).toBe(false)
+        expect(owner.catalogError.value).toBe('bridge.loadError')
+        expect(owner.catalogLoading.value).toBe(false)
+
+        vi.stubGlobal('$fetch', vi.fn(async (url: string) => url.endsWith('/catalog') ? { revision: 4, groups: [] } : { projects: [] }))
+        await owner.loadCatalog()
+        expect(owner.catalogLoaded.value).toBe(true)
+        expect(owner.catalogError.value).toBe('')
+        /** 控制后台刷新完成时点，验证中间态保持已确认的空目录。 */
+        let rejectRead!: (error: Error) => void
+        /** 尚未完成的后台目录请求。 */
+        const pending = new Promise<BridgeSessionCatalog>((_resolve, reject) => { rejectRead = reject })
+        vi.stubGlobal('$fetch', vi.fn((url: string) => url.endsWith('/catalog') ? pending : Promise.resolve({ projects: [] })))
+        /** 本次刷新完成句柄。 */
+        const refresh = owner.loadCatalog()
+        expect(owner.catalogLoading.value).toBe(true)
+        expect(owner.catalogLoaded.value).toBe(true)
+        expect(owner.sidebarGroups.value).toEqual([])
+        rejectRead(new Error('offline'))
+        await refresh
+        expect(owner.catalogLoaded.value).toBe(true)
+        expect(owner.catalog.value.revision).toBe(4)
+        expect(owner.catalogError.value).toBe('bridge.loadError')
+        expect(owner.catalogLoading.value).toBe(false)
+    })
+
     it('侧栏按每项目首条会话排序，无效时间置末且同时间稳定，保留原目录和选择', async () => {
         /** 包含首条时间与后续会话时间不一致的目录。 */
         const result = catalog()

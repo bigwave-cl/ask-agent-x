@@ -47,6 +47,10 @@ export function useBridgeCatalog() {
     const newSessionGroups = computed<BridgeNewSessionGroupOption[]>(() => catalog.value.groups.map(({ chatId, name, activeProject }) => ({ chatId, name, activeProject })))
     /** 目录读取状态。 */
     const catalogLoading = ref(false)
+    /** 至少成功读取过一次完整目录，空目录也视为已确认。 */
+    const catalogLoaded = ref(false)
+    /** 最近一次有效读取的错误，首次失败不能显示成空目录。 */
+    const catalogError = ref('')
     /** 当前页面是否有效。 */
     let active = false
     /** 读取生命周期。 */
@@ -115,6 +119,7 @@ export function useBridgeCatalog() {
         catalogRequest = (async () => {
             do {
                 catalogDirty = false
+                catalogError.value = ''
                 /** 本次目录读取的有效序号。 */
                 const current = ++generation
                 try {
@@ -125,13 +130,18 @@ export function useBridgeCatalog() {
                     ])
                     if (active && current === generation) {
                         catalog.value = result
+                        catalogLoaded.value = true
+                        catalogError.value = ''
                         registeredProjects.value = projectResult.projects
                         reconcileSelection()
                         toast.dismiss('bridge-catalog-load')
                     }
                 }
                 catch (cause) {
-                    if (active && current === generation) toast.error((cause as { data?: { statusMessage?: string } }).data?.statusMessage || t('bridge.loadError'), { id: 'bridge-catalog-load' })
+                    if (active && current === generation) {
+                        catalogError.value = (cause as { data?: { statusMessage?: string } }).data?.statusMessage || t('bridge.loadError')
+                        toast.error(catalogError.value, { id: 'bridge-catalog-load' })
+                    }
                 }
             }
             while (active && catalogDirty)
@@ -204,7 +214,7 @@ export function useBridgeCatalog() {
     onMounted(() => { active = true; void loadCatalog() })
     onUnmounted(() => { active = false; generation++; catalogDirty = false; catalogLoading.value = false })
     return {
-        catalog: readonly(catalog), newSessionGroups: readonly(newSessionGroups), sidebarGroups: readonly(sidebarGroups), catalogLoading: readonly(catalogLoading), projectOptions: readonly(projectOptions),
+        catalog: readonly(catalog), newSessionGroups: readonly(newSessionGroups), sidebarGroups: readonly(sidebarGroups), catalogLoading: readonly(catalogLoading), catalogLoaded: readonly(catalogLoaded), catalogError: readonly(catalogError), projectOptions: readonly(projectOptions),
         selectedChatId: readonly(selectedChatId), selectedProjectPath: readonly(selectedProjectPath), selectedThreadId: readonly(selectedThreadId),
         selectedGroup: readonly(selectedGroup), selectedProjectEntry: readonly(selectedProjectEntry), selectedProject: readonly(selectedProject), selectedThread: readonly(selectedThread),
         loadCatalog, selectGroup, selectProject, selectThread, selectNewThread, archiveThread, updateThreadTitle, acceptThread,
