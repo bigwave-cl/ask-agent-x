@@ -6,7 +6,6 @@ import BusBridgeComposer from './components/composer/AgentPromptBar.vue'
 /** Agent 容器只接收导航展示上下文。 */
 const props = defineProps<{
     /** 当前会话标题。 */ title: string
-    /** 群组展示名称。 */ groupName?: string
     /** 当前绑定是否只读。 */ readOnly: boolean
     /** 将标题提交给目录 owner。 */ rename: (name: string) => Promise<boolean>
 }>()
@@ -24,7 +23,6 @@ defineExpose({ focus: () => composer.value?.focus() })
     >
         <BusBridgeConversationHeader
             :title="title"
-            :group-name="groupName"
             :rename="props.rename"
         />
         <BusBridgeMessageList />

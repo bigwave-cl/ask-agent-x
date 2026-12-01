@@ -25,7 +25,7 @@ const { t } = useI18n()
 /** 群项目设置统一动态入口。 */
 const { openProjectSettings } = useBridgeProjectSettings()
 /** 统一目录与身份选择 owner。 */
-const { sidebarGroups, catalogLoaded, catalogError, newSessionGroups, selectedChatId, selectedProjectPath, selectedThreadId, selectedGroup, selectedProjectEntry, selectedThread, loadCatalog, selectThread: selectCatalogThread, selectNewThread, archiveThread, updateThreadTitle, acceptThread: acceptCatalogThread } = useBridgeCatalog()
+const { sidebarGroups, catalogLoaded, catalogError, newSessionGroups, selectedChatId, selectedProjectPath, selectedThreadId, selectedProjectEntry, selectedThread, loadCatalog, selectThread: selectCatalogThread, selectNewThread, archiveThread, updateThreadTitle, acceptThread: acceptCatalogThread } = useBridgeCatalog()
 /** 群组层的本地排序与展开偏好，不改变目录本身。 */
 const { orderedGroups, isGroupOpen, setGroupOpen } = useBridgeSidebarGroupPreferences(sidebarGroups)
 /** 一次性拦截拖拽合成点击；新的真实手势或键盘操作立即解除。 */
@@ -461,7 +461,6 @@ onUnmounted(() => { active = false; navigationGeneration++ })
             <BusBridgeAgent
                 ref="conversationPanel"
                 :title="selectedThread?.title || t('bridge.newSession')"
-                :group-name="selectedGroup?.name"
                 :read-only="readOnly"
                 :rename="renameConversation"
                 @settings="openSettings"
