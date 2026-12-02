@@ -1052,6 +1052,7 @@
       "earlier": "加载更早消息",
       "latest": "回到最新消息",
       "exitCode": "退出码 {code}",
+      "commandOutput": "命令输出",
       "connecting": "正在连接",
       "reconnecting": "正在重新连接",
       "streamError": "消息连接暂时不可用，请稍后重试",

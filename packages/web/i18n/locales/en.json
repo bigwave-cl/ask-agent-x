@@ -1052,6 +1052,7 @@
       "earlier": "Load earlier messages",
       "latest": "Jump to latest",
       "exitCode": "Exit code {code}",
+      "commandOutput": "Command output",
       "connecting": "Connecting",
       "reconnecting": "Reconnecting",
       "streamError": "The message stream is unavailable. Please retry shortly.",

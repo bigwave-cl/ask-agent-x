@@ -3,6 +3,7 @@ import type Sortable from 'sortablejs'
 import { CollapsibleRoot, CollapsibleTrigger, CollapsibleContent } from 'reka-ui'
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import BusBridgeItemMenu from './BusBridgeItemMenu.vue'
+import BusBridgeCatalogSkeleton from './BusBridgeCatalogSkeleton.vue'
 import BusBridgeNewSessionSelect from './BusBridgeNewSessionSelect.vue'
 import BusBridgeAgent from './agent/BusBridgeAgent.vue'
 import { provideAgentCore, useAgentCore } from './agent/core/useAgentCore'
@@ -11,7 +12,6 @@ import Button from '@/components/ui/button/Button.vue'
 import Tooltip from '@/components/ui/tooltip/Tooltip.vue'
 import TooltipTrigger from '@/components/ui/tooltip/TooltipTrigger.vue'
 import TooltipContent from '@/components/ui/tooltip/TooltipContent.vue'
-import Skeleton from '@/components/ui/skeleton/Skeleton.vue'
 import ScrollArea from '@/components/ui/scroll-area/ScrollArea.vue'
 import { useBridgeSidebarGroupPreferences } from '@/composables/useBridgeSidebarGroupPreferences'
 import { useBridgeProjectSettings } from '@/composables/useBridgeProjectSettings'
@@ -211,25 +211,7 @@ onUnmounted(() => { active = false; navigationGeneration++ })
                     </Button>
                 </header>
                 <div class="flex min-h-0 flex-1 flex-col rounded-xl border border-border/60 bg-card/90 supports-backdrop-filter:bg-card/55 supports-backdrop-filter:backdrop-blur-xs lg:rounded-[20px] lg:shadow-sm [@media(prefers-reduced-transparency:reduce)]:bg-card! [@media(prefers-reduced-transparency:reduce)]:backdrop-filter-none!">
-                    <div
-                        v-if="!catalogLoaded && !catalogError"
-                        class="min-h-0 flex-1 space-y-6 overflow-hidden px-5 py-4"
-                        aria-busy="true"
-                    >
-                        <div
-                            v-for="index in 3"
-                            :key="index"
-                            class="space-y-3"
-                            aria-hidden="true"
-                        >
-                            <Skeleton class="h-5 w-3/4" />
-                            <div class="ml-3 space-y-3 border-l pl-3">
-                                <Skeleton class="h-4 w-2/3" />
-                                <Skeleton class="ml-3 h-4 w-3/4" />
-                                <Skeleton class="ml-3 h-4 w-1/2" />
-                            </div>
-                        </div>
-                    </div>
+                    <BusBridgeCatalogSkeleton v-if="!catalogLoaded && !catalogError" />
                     <div
                         v-else-if="!catalogLoaded"
                         class="flex min-h-0 flex-1 items-center justify-center p-5 text-center text-sm text-muted-foreground"

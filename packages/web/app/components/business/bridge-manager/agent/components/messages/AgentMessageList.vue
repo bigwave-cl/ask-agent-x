@@ -2,6 +2,7 @@
 import ScrollArea from '@/components/ui/scroll-area/ScrollArea.vue'
 import Button from '@/components/ui/button/Button.vue'
 import AgentMessageCard from './AgentMessageCard.vue'
+import AgentMessageListSkeleton from './AgentMessageListSkeleton.vue'
 import { useMessageListRendering } from './useMessageListRendering'
 import { getThinkingMessageId, useMessageTurnDetails } from './useMessageTurnDetails'
 import { useProvidedAgentCore } from '../../core/useAgentCore'
@@ -9,6 +10,8 @@ import { useProvidedAgentCore } from '../../core/useAgentCore'
 const agent = useProvidedAgentCore()
 /** 消息、加载与游标来自同一历史快照。 */
 const { messages, loading, loadingMore, nextCursor, turn } = agent.historyHub
+/** 仅为已选择的会话等待首屏，实时消息到来后立即显示内容。 */
+const showSkeleton = computed(() => Boolean(agent.threadId.value && loading.value && !messages.value.length))
 /** 分页按钮按游标展示。 */
 const hasMore = computed(() => Boolean(nextCursor.value))
 /** 所有滚动与渲染完成通知统一进入布局 helper。 */
@@ -53,15 +56,11 @@ const { t } = useI18n()
                     </Button>
                 </div>
                 <div
-                    v-if="loading && !messages.length"
-                    class="flex justify-center py-8"
+                    v-if="showSkeleton"
                     role="status"
-                    :aria-label="t('bridge.loading')"
                 >
-                    <Icon
-                        name="askx-status:loading"
-                        class="size-5 animate-spin text-muted-foreground"
-                    />
+                    <span class="sr-only">{{ t('bridge.loading') }}</span>
+                    <AgentMessageListSkeleton />
                 </div>
                 <template
                     v-for="item in messages"

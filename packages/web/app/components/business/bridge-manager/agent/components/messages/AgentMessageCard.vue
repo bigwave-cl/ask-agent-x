@@ -69,6 +69,7 @@ const { t } = useI18n()
                     v-if="card"
                     :class="showTurnStatus ? 'mt-2' : 'mt-5'"
                     :item="item"
+                    :process-visible="processOpen"
                     @render-complete="emit('render-complete', $event)"
                 />
                 <AgentMessageCommonCard
