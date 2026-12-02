@@ -26,6 +26,9 @@ importers:
 
   packages/cli:
     dependencies:
+      '@larksuiteoapi/node-sdk':
+        specifier: 1.62.1
+        version: 1.62.1
       commander:
         specifier: ^13.0.0
         version: 13.0.0
