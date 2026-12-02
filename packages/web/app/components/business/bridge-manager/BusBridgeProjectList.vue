@@ -71,11 +71,14 @@ const filteredProjects = computed(() => {
 </script>
 
 <template>
-    <div class="flex min-h-0 flex-1 flex-col gap-5">
+    <div
+        class="flex min-h-0 min-w-0 flex-1 flex-col"
+        :class="relationMode ? 'gap-5' : 'gap-4'"
+    >
         <div class="flex shrink-0 flex-wrap items-center gap-3">
             <div
                 class="relative min-w-40 flex-1"
-                :class="relationMode ? '' : 'sm:max-w-sm'"
+                :class="{ 'sm:max-w-sm': !relationMode }"
             >
                 <Icon
                     name="askx-actions:search"
@@ -85,13 +88,14 @@ const filteredProjects = computed(() => {
                     v-model="search"
                     :placeholder="t('bridge.searchProjects')"
                     :aria-label="t('bridge.searchProjects')"
-                    class="h-10 bg-card pl-9"
+                    class="h-10 pl-9"
+                    :class="relationMode ? 'bg-card' : 'bg-card/70 dark:bg-card/70'"
                 />
             </div>
             <Button
                 :variant="relationMode ? 'outlined' : 'primary'"
                 :size="40"
-                class="ml-auto"
+                :class="relationMode ? 'ml-auto' : 'sm:ml-auto'"
                 @click="emit('import')"
             >
                 <Icon name="askx-actions:add" />{{ t('bridge.importProject') }}
@@ -103,22 +107,22 @@ const filteredProjects = computed(() => {
             :orientation="relationMode ? 'horizontal' : 'both'"
         >
             <div
-                class="overflow-hidden"
-                :class="relationMode ? 'min-w-[600px]' : 'min-w-[720px]'"
+                :class="relationMode ? 'min-w-[600px] overflow-hidden' : 'min-w-[32rem]'"
             >
                 <table class="w-full table-fixed">
                     <thead class="text-xs text-muted-foreground">
                         <tr>
                             <th
                                 scope="col"
-                                class="px-5 py-3 text-left font-medium"
+                                class="py-3 text-left font-medium"
+                                :class="relationMode ? 'px-5' : 'px-3'"
                             >
                                 {{ t('bridge.projectInfo') }}
                             </th>
                             <th
                                 scope="col"
-                                class="px-5 py-3 text-left font-medium"
-                                :class="relationMode ? 'w-44' : 'w-52'"
+                                class="w-44 py-3 text-left font-medium"
+                                :class="relationMode ? 'px-5' : 'px-3'"
                                 :aria-sort="sortDirection === 'asc' ? 'ascending' : 'descending'"
                             >
                                 <button
@@ -138,7 +142,8 @@ const filteredProjects = computed(() => {
                             </th>
                             <th
                                 scope="col"
-                                :class="relationMode ? 'w-36 px-5 py-3' : 'w-20 px-5 py-3'"
+                                class="py-3"
+                                :class="relationMode ? 'w-36 px-5' : 'w-16 px-3'"
                             />
                         </tr>
                     </thead>
@@ -148,20 +153,29 @@ const filteredProjects = computed(() => {
                             :key="project.path"
                             class="border-b border-border/50 last:border-0"
                         >
-                            <td class="px-5 py-4">
-                                <div class="flex min-w-0 items-center gap-4">
+                            <td :class="relationMode ? 'px-5 py-4' : 'p-3'">
+                                <div
+                                    class="flex min-w-0 items-center"
+                                    :class="relationMode ? 'gap-4' : 'gap-3'"
+                                >
                                     <div
-                                        class="flex size-10 shrink-0 items-center justify-center rounded-xl"
-                                        :class="relationMode && activePath === project.path ? 'bg-primary/10 text-ds-text-brand' : 'bg-muted/70 text-muted-foreground'"
+                                        class="flex shrink-0 items-center justify-center"
+                                        :class="[
+                                            relationMode ? 'size-10 rounded-xl' : 'size-8 rounded-lg border border-border/40',
+                                            relationMode && activePath === project.path ? 'bg-primary/10 text-ds-text-brand' : 'bg-muted/60 text-muted-foreground',
+                                        ]"
                                     >
                                         <Icon
                                             :name="relationMode && activePath === project.path ? 'askx-objects:folder-open' : 'askx-objects:folder'"
-                                            class="size-5"
+                                            :class="relationMode ? 'size-5' : 'size-4'"
                                         />
                                     </div>
                                     <div class="min-w-0 flex-1 space-y-1">
                                         <div class="flex min-w-0 items-center gap-2">
-                                            <span class="truncate text-sm font-semibold">{{ project.name }}</span>
+                                            <span
+                                                class="truncate text-sm"
+                                                :class="relationMode ? 'font-semibold' : 'font-medium'"
+                                            >{{ project.name }}</span>
                                             <Tooltip v-if="project.available === false">
                                                 <TooltipTrigger as-child>
                                                     <span
@@ -189,10 +203,16 @@ const filteredProjects = computed(() => {
                                     </div>
                                 </div>
                             </td>
-                            <td class="px-5 py-4 text-xs text-muted-foreground">
+                            <td
+                                class="text-xs text-muted-foreground"
+                                :class="relationMode ? 'px-5 py-4' : 'p-3'"
+                            >
                                 {{ formatUpdatedAt(project.updatedAt) }}
                             </td>
-                            <td class="px-5 py-4 text-right">
+                            <td
+                                class="text-right"
+                                :class="relationMode ? 'px-5 py-4' : 'p-3'"
+                            >
                                 <div
                                     v-if="relationMode"
                                     class="flex justify-end items-center gap-2 whitespace-nowrap"

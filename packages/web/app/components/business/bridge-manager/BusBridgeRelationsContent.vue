@@ -2,14 +2,23 @@
 import Button from '@/components/ui/button/Button.vue'
 import Input from '@/components/ui/input/Input.vue'
 import ScrollArea from '@/components/ui/scroll-area/ScrollArea.vue'
-import Tabs from '@/components/ui/tabs/Tabs.vue'
-import TabsList from '@/components/ui/tabs/TabsList.vue'
-import TabsTrigger from '@/components/ui/tabs/TabsTrigger.vue'
 import Tooltip from '@/components/ui/tooltip/Tooltip.vue'
 import TooltipTrigger from '@/components/ui/tooltip/TooltipTrigger.vue'
 import TooltipContent from '@/components/ui/tooltip/TooltipContent.vue'
+import Tabs from '@/components/ui/tabs/Tabs.vue'
+import TabsList from '@/components/ui/tabs/TabsList.vue'
+import TabsTrigger from '@/components/ui/tabs/TabsTrigger.vue'
 /** 只读群列表与页级分类。 */
-const props = defineProps<{ mode: 'groups' | 'projects', showModeTabs: boolean, groups: { chatId: string, name: string, updatedAt?: string | null }[], syncing: boolean }>()
+const props = defineProps<{
+    /** 当前路由展示的管理分类。 */
+    mode: 'groups' | 'projects'
+    /** 是否展示分类入口。 */
+    showModeTabs: boolean
+    /** 可搜索排序的群组记录。 */
+    groups: { chatId: string, name: string, updatedAt?: string | null }[]
+    /** 是否正在与服务同步。 */
+    syncing: boolean
+}>()
 /** 所有关系行为交回唯一 owner。 */
 const emit = defineEmits<{ 'update:mode': [value: 'groups' | 'projects'], settings: [chatId: string], sync: [] }>()
 /** 翻译入口。 */
@@ -37,6 +46,7 @@ const groups = computed(() => [...props.groups]
 /** 将 ISO 时间转换为当前语言环境的短日期时间。 */
 function formatUpdatedAt(value?: string | null): string {
     if (!value) return t('bridge.neverUpdated')
+    /** 可供当前语言环境格式化的更新时间。 */
     const timestamp = Date.parse(value)
     if (!Number.isFinite(timestamp)) return t('bridge.neverUpdated')
     return new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }).format(timestamp)
@@ -44,7 +54,7 @@ function formatUpdatedAt(value?: string | null): string {
 </script>
 
 <template>
-    <div class="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col gap-7 px-4 pb-7 sm:px-6 lg:px-8">
+    <div class="mx-auto flex min-h-0 w-full min-w-0 max-w-7xl flex-1 flex-col gap-7 px-4 pb-7 sm:px-6 lg:px-8">
         <Tabs
             v-if="showModeTabs"
             :model-value="mode"
@@ -52,10 +62,9 @@ function formatUpdatedAt(value?: string | null): string {
             @update:model-value="emit('update:mode', $event as 'groups' | 'projects')"
         >
             <TabsList
-                variant="line"
-                size="44"
+                variant="segment"
                 shape="regular"
-                class="w-full gap-6 border-b border-border/60"
+                size="36"
                 :aria-label="t('bridge.managementTabs')"
             >
                 <TabsTrigger value="groups">
@@ -66,7 +75,10 @@ function formatUpdatedAt(value?: string | null): string {
                 </TabsTrigger>
             </TabsList>
         </Tabs>
-        <template v-if="mode === 'groups'">
+        <div
+            v-if="mode === 'groups'"
+            class="flex min-h-0 min-w-0 flex-1 flex-col gap-4"
+        >
             <div class="flex shrink-0 flex-wrap items-center gap-3">
                 <div class="relative min-w-40 flex-1 sm:max-w-sm">
                     <Icon
@@ -77,13 +89,13 @@ function formatUpdatedAt(value?: string | null): string {
                         v-model="search"
                         :placeholder="t('bridge.searchGroups')"
                         :aria-label="t('bridge.searchGroups')"
-                        class="h-10 bg-card pl-9"
+                        class="h-10 bg-card/70 pl-9 dark:bg-card/70"
                     />
                 </div>
                 <Button
                     variant="outlined"
                     :size="40"
-                    class="ml-auto"
+                    class="sm:ml-auto"
                     :disabled="syncing"
                     @click="emit('sync')"
                 >
@@ -100,20 +112,20 @@ function formatUpdatedAt(value?: string | null): string {
                 orientation="both"
             >
                 <div
-                    class="min-w-[640px] overflow-hidden"
+                    class="min-w-[32rem]"
                 >
                     <table class="w-full table-fixed">
                         <thead class="text-xs text-muted-foreground">
                             <tr>
                                 <th
                                     scope="col"
-                                    class="px-5 py-3 text-left font-medium"
+                                    class="px-3 py-3 text-left font-medium"
                                 >
                                     {{ t('bridge.groupInfo') }}
                                 </th>
                                 <th
                                     scope="col"
-                                    class="w-52 px-5 py-3 text-left font-medium"
+                                    class="w-44 px-3 py-3 text-left font-medium"
                                     :aria-sort="sortDirection === 'asc' ? 'ascending' : 'descending'"
                                 >
                                     <button
@@ -133,7 +145,7 @@ function formatUpdatedAt(value?: string | null): string {
                                 </th>
                                 <th
                                     scope="col"
-                                    class="w-20 px-5 py-3"
+                                    class="w-16 px-3 py-3"
                                 />
                             </tr>
                         </thead>
@@ -143,35 +155,34 @@ function formatUpdatedAt(value?: string | null): string {
                                 :key="group.chatId"
                                 class="border-b border-border/50 last:border-0"
                             >
-                                <td class="px-5 py-4">
+                                <td class="px-3 py-3">
                                     <button
                                         type="button"
-                                        class="group flex w-full min-w-0 items-center gap-4 rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                        class="group flex w-full min-w-0 items-center gap-3 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                         :aria-label="`${t('bridge.projectSettings')} · ${group.name}`"
                                         @click="emit('settings', group.chatId)"
                                     >
-                                        <span class="flex size-10 shrink-0 items-center justify-center rounded-xl border border-border/40 bg-muted/60 text-muted-foreground group-hover:text-ds-text-brand">
+                                        <span class="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/40 bg-muted/60 text-muted-foreground group-hover:text-ds-text-brand">
                                             <Icon
                                                 name="askx-objects:users"
-                                                class="size-5"
+                                                class="size-4"
                                             />
                                         </span>
                                         <span class="min-w-0 flex-1 space-y-1">
-                                            <span class="block truncate text-sm font-semibold text-foreground">{{ group.name }}</span>
+                                            <span class="block truncate text-sm font-medium text-foreground">{{ group.name }}</span>
                                             <span class="block truncate font-mono text-xs text-muted-foreground">{{ group.chatId }}</span>
                                         </span>
                                     </button>
                                 </td>
-                                <td class="px-5 py-4 text-xs text-muted-foreground">
+                                <td class="px-3 py-3 text-xs text-muted-foreground">
                                     {{ formatUpdatedAt(group.updatedAt) }}
                                 </td>
-                                <td class="px-5 py-4 text-right">
+                                <td class="px-3 py-3 text-right">
                                     <Tooltip>
                                         <TooltipTrigger as-child>
                                             <Button
                                                 variant="ghost"
-                                                :size="36"
-                                                square
+                                                size="icon"
                                                 class="text-muted-foreground hover:text-ds-text-brand"
                                                 :aria-label="`${t('bridge.projectSettings')} · ${group.name}`"
                                                 @click.stop="emit('settings', group.chatId)"
@@ -190,7 +201,7 @@ function formatUpdatedAt(value?: string | null): string {
                     </table>
                 </div>
             </ScrollArea>
-        </template>
+        </div>
         <slot v-else />
     </div>
 </template>

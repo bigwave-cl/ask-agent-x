@@ -20,15 +20,16 @@ const emit = defineEmits<{ afterClose: [] }>()
 const open = defineModel<boolean>('open', { default: false })
 /** 管理页品牌入口使用的路由和文案。 */
 const localePath = useLocalePath()
+/** 管理导航文案。 */
 const { t } = useI18n()
 </script>
 
 <template>
-    <section
+    <CsBridgeDetailPanel
         v-if="props.page"
-        class="flex h-full min-h-0 flex-col bg-background"
+        class="h-full"
     >
-        <header class="mx-auto w-full max-w-7xl shrink-0 px-4 pb-4 pt-6 sm:px-6 sm:pb-5 sm:pt-8 lg:px-8">
+        <header class="mx-auto w-full max-w-7xl shrink-0 px-4 pt-6 pb-4 sm:px-6 sm:pt-8 sm:pb-5 lg:px-8">
             <div class="flex flex-wrap items-center gap-3">
                 <NuxtLink
                     :to="localePath('/bridge')"
@@ -41,12 +42,9 @@ const { t } = useI18n()
                     />
                     {{ t('bridge.sessionsNav') }}
                 </NuxtLink>
-                <span
-                    v-if="pageEyebrow"
-                    class="text-sm font-medium text-foreground"
-                >
-                    {{ pageEyebrow }}
-                </span>
+                <h1 class="text-sm font-medium text-foreground">
+                    {{ pageEyebrow || title }}
+                </h1>
             </div>
         </header>
         <slot />
@@ -56,7 +54,7 @@ const { t } = useI18n()
         >
             <slot name="footer" />
         </footer>
-    </section>
+    </CsBridgeDetailPanel>
     <CsResponsiveOverlayDialogDrawer
         v-else
         v-model:open="open"
