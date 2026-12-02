@@ -18,6 +18,31 @@ test('history requests cannot overwrite intervening live content', () => {
     expect(state.messages[0]?.content).toBe('new')
 })
 
+test('history fills replayed null timestamps without rolling back streamed content', () => {
+    const state = new BridgeConversationState('thread')
+    const checkpoint = state.checkpoint()
+    const history = { ...message, phase: 'final_answer', createdAt: '2026-01-01T00:00:16Z', completedAt: '2026-01-01T00:00:17Z' }
+    state.apply(event(1, { ...message, phase: 'final_answer', content: 'streamed' }))
+    state.mergeSnapshot({ namespace: 'home', messages: [history], turn: null }, checkpoint)
+    expect(state.messages[0]).toMatchObject({ ...history, content: 'streamed' })
+})
+
+test('journal replay preserves all time fields recovered from history', () => {
+    const state = new BridgeConversationState('thread')
+    const history = {
+        ...message,
+        phase: 'final_answer',
+        status: 'completed' as const,
+        createdAt: '2026-01-01T00:00:16Z',
+        completedAt: '2026-01-01T00:00:17Z',
+        turnStartedAt: '2026-01-01T00:00:00Z',
+        turnCompletedAt: '2026-01-01T00:00:17Z',
+    }
+    state.mergeSnapshot({ namespace: 'home', messages: [history], turn: null }, state.checkpoint())
+    state.apply(event(1, { ...message, phase: 'final_answer', status: 'completed', content: 'replayed' }))
+    expect(state.messages[0]).toMatchObject({ ...history, content: 'replayed' })
+})
+
 test('incremental items publish new snapshots so shallow Vue consumers render each update', () => {
     const state = new BridgeConversationState('thread')
     const empty = state.messages
@@ -53,4 +78,25 @@ test('terminal turn protects item status from an earlier history request', () =>
     state.apply({ ...event(2, message), type: 'turn.status', turn: { id: 'turn', runId: 'run', channel: 'web', status: 'completed', updatedAt: '2026-01-01T00:00:00Z' } })
     state.mergeSnapshot({ namespace: 'home', messages: [message], turn: null }, checkpoint)
     expect(state.messages[0]?.status).toBe('completed')
+})
+
+test('send acceptance keeps history and streamed items in position and ignores unrelated journal entries', () => {
+    const state = new BridgeConversationState('thread')
+    const history = { ...message, id: 'history', turnId: 'previous', status: 'completed' as const }
+    const pending = { ...message, id: 'client-request', turnId: null, role: 'user' as const, clientMessageId: 'request' }
+    const reasoning = { ...message, id: 'thought', kind: 'reasoning' as const }
+    const turn = { id: 'turn', runId: 'run', status: 'inProgress' as const, channel: 'web' as const, updatedAt: '' }
+    state.mergeSnapshot({ namespace: 'home', messages: [history], turn: null }, 0)
+    state.addPending(pending)
+    const checkpoint = state.checkpoint()
+    state.apply(event(1, { ...reasoning, content: 'streamed summary' }))
+    state.mergeAccepted({
+        namespace: 'home',
+        messages: [{ ...history, id: 'unloaded' }, { ...pending, id: 'confirmed', turnId: 'turn' }, reasoning, message],
+        turn,
+    }, checkpoint)
+    state.apply(event(2, pending))
+    expect(state.messages.map(item => item.id)).toEqual(['history', 'confirmed', 'thought', 'a'])
+    expect(state.messages[2]?.content).toBe('streamed summary')
+    expect(state.turn).toEqual(turn)
 })

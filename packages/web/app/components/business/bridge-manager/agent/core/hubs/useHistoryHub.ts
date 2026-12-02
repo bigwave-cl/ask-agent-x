@@ -71,7 +71,7 @@ export function useHistoryHub(options: HistoryOptions) {
     /** 只有同一 owner 仍有效时才对账接受响应。 */
     function mergeAccepted(owner: BridgeConversationState, snapshot: BridgeConversationSnapshot, checkpoint: number) {
         if (!isCurrent(owner)) return
-        owner.mergeSnapshot(snapshot, checkpoint)
+        owner.mergeAccepted(snapshot, checkpoint)
         revision.value++
     }
     /** 提交待确认消息，不建立第二份乐观消息集合。 */
