@@ -37,7 +37,7 @@ defineExpose({ focus: () => input.value?.focus() })
     <div class="shrink-0 px-3 pb-3 pt-2 sm:px-6 sm:pb-5">
         <div class="mx-auto max-w-3xl">
             <div
-                v-if="$slots.context || connection !== 'connected' || running"
+                v-if="$slots.context || connection !== 'connected'"
                 class="mb-2 flex min-h-5 items-center justify-between gap-3 px-1 text-[11px] text-muted-foreground"
             >
                 <slot name="context" />
@@ -45,13 +45,6 @@ defineExpose({ focus: () => input.value?.focus() })
                     v-if="connection !== 'connected'"
                     class="flex items-center gap-1.5"
                 ><span class="size-1.5 rounded-full bg-muted-foreground/50" />{{ t(`bridge.conversation.${connection}`) }}</span>
-                <span
-                    v-else-if="running"
-                    class="flex items-center gap-1.5"
-                ><Icon
-                    name="askx-status:loading"
-                    class="animate-spin"
-                />{{ t('bridge.conversation.inProgress') }}</span>
             </div>
             <form
                 class="rounded-[20px] border border-border/70 bg-card p-2 shadow-sm transition-[border-color,box-shadow] hover:border-border focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/10"
