@@ -93,6 +93,28 @@ function message(value: unknown, fallbackIndex: number): BridgeThreadMessage | n
   return normalizeConversationItem({ ...item, id: item.id ?? `item-${fallbackIndex}` }, text(item.turnId) || null)
 }
 
+/** 根据 Codex 历史响应中的会话或回合提取消息。 */
+function historyItems(body: RecordValue): unknown[] {
+  if (Array.isArray(body.messages)) return body.messages
+  if (Array.isArray(body.items)) return body.items
+  if (!Array.isArray(body.turns)) return []
+  return body.turns.flatMap(turn => {
+    /** 当前回合携带的历史条目。 */
+    const { id, items, startedAt, completedAt } = record(turn)
+    return Array.isArray(items) ? items.map(item => ({
+      ...record(item), turnId: id, turnStartedAt: startedAt, turnCompletedAt: completedAt,
+    })) : []
+  })
+}
+
+/** 仅在 Codex 明确未实现该历史读取能力时启用兼容路径。 */
+function unsupportedHistory(error: unknown, method: string): boolean {
+  return error instanceof Error && error.message === `-32601: ${method} is not supported yet`
+}
+
+/** 区分 Codex 原生游标和完整历史回退时生成的消息锚点。 */
+const historyCursorPrefix = 'askx-history:'
+
 /** 负责 Codex thread 协议调用与字段归一化的唯一 owner。 */
 export class BridgeThreadService {
   /** 恢复响应中的实际模型配置，仅用于本轮命名。 */
@@ -176,10 +198,26 @@ export class BridgeThreadService {
     const root = payload(result)
     const body = { ...record(root.thread), ...root }
     const thread = threadSummary(body.thread ?? body) ?? { id: threadId, title: 'AskX Relay', cwd: null, projectId: null, gitInfo: null, updatedAt: null, createdAt: null }
-    const source = Array.isArray(body.messages) ? body.messages : Array.isArray(body.items) ? body.items : Array.isArray(body.turns) ? body.turns.flatMap((turn) => Array.isArray(record(turn).items) ? (record(turn).items as unknown[]).map(item => ({ ...record(item), turnId: record(turn).id })) : []) : []
+    const source = historyItems(body)
     if (cursor || !source.length) {
-      const page = await this.listItems(threadId, undefined, cursor, limit, 'desc')
-      return { thread, messages: page.items, nextCursor: page.nextCursor }
+      if (!cursor?.startsWith(historyCursorPrefix)) {
+        try {
+          const page = await this.listItems(threadId, undefined, cursor, limit, 'desc')
+          return { thread, messages: page.items, nextCursor: page.nextCursor }
+        } catch (error) {
+          if (cursor || !unsupportedHistory(error, 'thread/items/list')) throw error
+        }
+      }
+      /** 兼容只支持整段历史读取的 Codex，并按消息标识继续向前分页。 */
+      const hydrated = payload(await this.client.request('thread/read', { threadId, includeTurns: true }))
+      /** 所有可显示消息保持从旧到新。 */
+      const messages = historyItems({ ...record(hydrated.thread), ...hydrated }).map(message).filter((item): item is BridgeThreadMessage => Boolean(item))
+      /** 新消息追加时，较早分页仍定位到同一个已读消息。 */
+      const end = cursor ? messages.findIndex(item => historyCursorPrefix + item.id === cursor) : messages.length
+      if (end < 0) throw new Error('History cursor expired / 历史分页游标已失效')
+      /** 计算本页在完整消息序列中的起始位置。 */
+      const start = Math.max(0, end - limit)
+      return { thread, messages: messages.slice(start, end), nextCursor: start > 0 ? historyCursorPrefix + messages[start]!.id : null }
     }
     return { thread, messages: source.map(message).filter((item): item is BridgeThreadMessage => Boolean(item)), nextCursor: text(body.nextCursor ?? body.next_cursor) || null }
   }
@@ -188,10 +226,21 @@ export class BridgeThreadService {
   async startThread(): Promise<BridgeThreadSummary> {
     if (!this.cwd) throw new Error('Project path is required / 必须选择项目目录')
     await this.beforeWrite?.()
-    const result = await this.client.request('thread/start', { cwd: this.cwd, projectId: this.projectId, approvalPolicy: 'on-request', approvalsReviewer: 'auto_review', sandbox: 'workspace-write', developerInstructions: this.developerInstructions })
+    const result = await this.client.request('thread/start', { cwd: this.cwd, projectId: this.projectId, approvalPolicy: 'on-request', approvalsReviewer: 'auto_review', sandbox: 'workspace-write', developerInstructions: this.developerInstructions, historyMode: 'paginated' })
     const thread = threadSummary(payload(result).thread ?? payload(result))
     if (!thread) throw new Error('Codex did not return a thread')
     return { ...thread, cwd: thread.cwd ?? this.cwd, projectId: thread.projectId ?? this.projectId ?? null }
+  }
+
+  /** 请求 Codex 在首条消息前物化空会话，供其他进程校验和恢复。 */
+  async materializeThread(threadId: string): Promise<void> {
+    await this.beforeWrite?.()
+    try {
+      await this.client.request('thread/read', { threadId, includeTurns: true })
+    } catch (error) {
+      // 部分版本先物化持久记录，再报告缺少分页读取。调用方随后独立核验持久记录。
+      if (!unsupportedHistory(error, 'list_turns')) throw error
+    }
   }
 
   /** 向 thread 发送一轮消息。 */
@@ -202,7 +251,7 @@ export class BridgeThreadService {
     await this.beforeWrite?.()
     await beforeStart?.(this.executionMetadata)
     await this.beforeWrite?.()
-    const result = await this.client.request('turn/start', { threadId, clientUserMessageId: clientMessageId, summary: 'auto', input: [{ type: 'text', text: textValue }] })
+    const result = await this.client.request('turn/start', { threadId, clientUserMessageId: clientMessageId, summary: 'concise', input: [{ type: 'text', text: textValue }] })
     const body = payload(result)
     return { turnId: text(record(body.turn).id ?? body.turnId) || null }
   }

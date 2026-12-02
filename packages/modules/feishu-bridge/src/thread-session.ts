@@ -9,8 +9,8 @@ import { acquireBridgeThreadLock } from '@askx/core/bridge-thread-lock'
 import { homedir } from 'node:os'
 import { BridgeProjectService } from './project-service.js'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { resolveBridgeRuntimeEntry } from './runtime-path.js'
 import type { AskXConfig } from '@askx/core'
 import { BridgeThreadService, type BridgeRpcClient, type BridgeThreadHistory, type BridgeThreadList, type BridgeThreadSummary } from './thread-service.js'
 
@@ -37,24 +37,30 @@ export class BridgeThreadSession implements BridgeRpcClient {
     if (this.child && !this.child.killed) return
     ensureBridgeProviderConfig(this.codexHome ?? join(homedir(), '.askx', 'bridge', 'codex-home'), this.configFile ?? join(homedir(), '.codex', 'config.toml'))
     const binary = await resolveCodexBinary(this.binary)
-    const deleteGuard = join(dirname(fileURLToPath(import.meta.url)), 'runtime', 'delete_guard.py')
+    const deleteGuard = join(dirname(resolveBridgeRuntimeEntry(import.meta.url)), 'runtime', 'delete_guard.py')
     const deleteHook = `hooks.PreToolUse=[{matcher="^(Bash|apply_patch)$",hooks=[{type="command",command="/usr/bin/python3 ${deleteGuard}",timeout=3}]}]`
-    this.child = spawn(binary, ['--dangerously-bypass-hook-trust', 'app-server', '--listen', 'stdio://', '--enable', 'hooks', '--config', deleteHook], {
+    /** 捕获本次子进程身份，避免旧管道和退出事件覆盖之后的启动。 */
+    const child = spawn(binary, ['--dangerously-bypass-hook-trust', 'app-server', '--listen', 'stdio://', '--enable', 'hooks', '--config', deleteHook], {
       cwd: this.cwd,
       env: createBridgeCodexEnvironment(this.codexHome ? { ...process.env, CODEX_HOME: this.codexHome } : process.env),
       stdio: ['pipe', 'pipe', 'pipe'],
     })
-    this.child.stdout.setEncoding('utf8')
-    this.child.stdout.on('data', chunk => this.consume(String(chunk)))
+    this.child = child
+    this.buffer = ''
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', chunk => { if (this.child === child) this.consume(String(chunk)) })
     this.child.stderr.setEncoding('utf8')
     this.child.stderr.on('data', chunk => console.error(`[bridge-chat/codex] ${String(chunk).trim().slice(0, 500)}`))
-    this.child.once('error', error => {
+    child.once('error', error => {
+      if (this.child !== child) return
       for (const pending of this.pending.values()) { clearTimeout(pending.timer); pending.reject(error) }
       this.pending.clear()
       this.child = null
       for (const listener of this.listeners) listener({ method: 'bridge/sessionClosed', params: {} })
     })
-    this.child.once('exit', code => {
+    // close 在标准输出结束后触发，保留退出前已写入管道的最后一批通知。
+    child.once('close', code => {
+      if (this.child !== child) return
       const error = new Error(`Codex App Server exited (${code ?? 'unknown'})`)
       for (const pending of this.pending.values()) {
         clearTimeout(pending.timer)
@@ -165,6 +171,8 @@ export class BridgeThreadSessionManager {
   private generation = 0
   /** 当前 owner 持有的执行会话，跨进程锁覆盖整个回合。 */
   private executions = new Map<string, { session: BridgeThreadSession; service: BridgeThreadService; turnId: string | null; finish: () => Promise<void> }>()
+  /** 取消时回收正在创建尚未返回给调用方的会话进程。 */
+  private creating = new Set<BridgeThreadSession>()
   /** 停止时取消所有排队请求。 */
   private lifecycle = new AbortController()
 
@@ -192,16 +200,30 @@ export class BridgeThreadSessionManager {
 
   /** 创建一个新的 thread。 */
   async startThread(workspace?: string): Promise<BridgeThreadSummary> {
+    /** 项目验证开始时捕获生命周期，停止后不创建新进程。 */
+    const generation = this.generation
     const project = await this.requireProject(workspace, true)
     const config = await this.configStore.read()
+    if (generation !== this.generation) throw new Error('Bridge session cancelled')
     const session = new BridgeThreadSession(config.bridge.paths.codexBinary, project.path, config.bridge.paths.codexHome, config.bridge.paths.authFile, config.bridge.paths.configFile)
-    const generation = this.generation
+    /** 即将绑定到群组的持久会话摘要。 */
+    let thread: BridgeThreadSummary
+    this.creating.add(session)
     try {
       await session.start()
-      if (generation !== this.generation || !(await this.canOperate())) throw new Error('Bridge session cancelled')
-      const thread = await this.createExecutionService(session, project.path, project.projectId).startThread()
-      return thread
-    } finally { session.stop() }
+      /** 创建进程首先物化空会话，退出后独立验证它可被后续请求找到。 */
+      const service = this.createExecutionService(session, project.path, project.projectId)
+      if (generation !== this.generation) throw new Error('Bridge session cancelled')
+      thread = await service.startThread()
+      await service.materializeThread(thread.id)
+    } finally {
+      this.creating.delete(session)
+      session.stop()
+    }
+    if (generation !== this.generation) throw new Error('Bridge session cancelled')
+    await new BridgeThreadService(await this.getManagementSession(), project.path).verifyThread(thread.id)
+    if (!(await this.canOperate()) || generation !== this.generation) throw new Error('Bridge session cancelled')
+    return thread
   }
 
   /** 排队取得跨进程锁后，为每轮发送建立独立执行进程。 */
@@ -215,6 +237,10 @@ export class BridgeThreadSessionManager {
     let run: ReturnType<BridgeConversationStore['begin']> | undefined
     let session: BridgeThreadSession | null = null
     let finished = false
+    /** 恢复会话时收到的旧轮次通知不能进入新一轮记录。 */
+    let acceptingTurnEvents = false
+    /** 按收到顺序暂存发起请求后、回合 ID 确认前的通知。 */
+    const pendingTurnEvents: { event: BridgeThreadEvent; turnId: string }[] = []
     let unsubscribe = () => {}
     const finish = async (): Promise<void> => {
       if (finished) return
@@ -236,14 +262,28 @@ export class BridgeThreadSessionManager {
       run = (await this.getConversationStore()).begin(threadId, { ...source, projectPath: project.path }, clientMessageId, text)
       const entry = { session, service, turnId: null as string | null, finish }
       this.executions.set(threadId, entry)
+      /** 使用发送响应确认的回合 ID，判断是否接收通知并结束执行。 */
+      const ingestTurnEvent = (event: BridgeThreadEvent, eventTurnId: string): boolean => {
+        if (entry.turnId !== eventTurnId) return false
+        run?.ingest(event.method, event.params)
+        return ['turn/completed', 'turn/failed', 'turn/interrupted', 'turn/aborted'].includes(event.method) || (event.method === 'error' && event.params.willRetry === false)
+      }
       unsubscribe = session.subscribe(event => {
         if (event.method === 'thread/name/updated') new BridgeConversationStore(config.bridge.paths.codexHome, config.bridge.paths.stateDir).ingestTitleNotification(event.method, event.params)
-        run?.ingest(event.method, event.params)
-        const eventTurn = event.params.turn && typeof event.params.turn === 'object' ? (event.params.turn as Record<string, unknown>).id : event.params.turnId
-        const terminal = ['turn/completed', 'turn/failed', 'turn/interrupted', 'turn/aborted'].includes(event.method) || (event.method === 'error' && event.params.willRetry === false)
-        if (event.method === 'bridge/sessionClosed' || (terminal && event.params.threadId === threadId && (!entry.turnId || eventTurn === entry.turnId))) {
+        if (event.method === 'bridge/sessionClosed') {
+          run?.ingest(event.method, event.params)
           void finish().catch(() => console.error('[bridge-chat] Failed to release thread lock'))
+          return
         }
+        if (!acceptingTurnEvents || event.params.threadId !== threadId) return
+        /** 不从通知推定当前回合身份，旧轮次也可能在恢复后继续发出事件。 */
+        const eventTurn = event.params.turn && typeof event.params.turn === 'object' ? (event.params.turn as Record<string, unknown>).id : event.params.turnId
+        if (typeof eventTurn !== 'string') return
+        if (!entry.turnId) {
+          pendingTurnEvents.push({ event, turnId: eventTurn })
+          return
+        }
+        if (ingestTurnEvent(event, eventTurn)) void finish().catch(() => console.error('[bridge-chat] Failed to release thread lock'))
       })
       await session.start()
       if (finished || signal.aborted || generation !== this.generation || !(await this.canOperate())) throw new Error('Bridge session cancelled')
@@ -257,12 +297,20 @@ export class BridgeThreadSessionManager {
           },
           onTitle: title => { new BridgeConversationStore(config.bridge.paths.codexHome, config.bridge.paths.stateDir).notifyCatalog(threadId, title) },
         })
+        acceptingTurnEvents = true
       })
-      run?.catalogChanged()
-      if (!finished) {
-        entry.turnId = result.turnId
-        if (result.turnId) run?.ingest('turn/started', { threadId, turn: { id: result.turnId } })
+      if (finished || signal.aborted || generation !== this.generation) throw new Error('Bridge session cancelled')
+      entry.turnId = result.turnId
+      if (result.turnId) {
+        run?.ingest('turn/started', { threadId, turn: { id: result.turnId } })
+        for (const { event, turnId } of pendingTurnEvents) {
+          if (!ingestTurnEvent(event, turnId)) continue
+          await finish()
+          break
+        }
       }
+      pendingTurnEvents.length = 0
+      run?.catalogChanged()
       if (!result.turnId) await finish()
       return result
     } catch (error) { run?.status('failed', 'Turn could not start / 无法启动执行'); await finish(); throw error }
@@ -365,6 +413,8 @@ export class BridgeThreadSessionManager {
     this.lifecycle.abort()
     this.lifecycle = new AbortController()
     for (const execution of this.executions.values()) void execution.finish().catch(() => console.error('[bridge-chat] Failed to release thread lock'))
+    for (const session of this.creating) session.stop()
+    this.creating.clear()
     this.managementStart = null
     for (const entry of this.sessions.values()) entry.session.stop()
     this.sessions.clear()

@@ -38,16 +38,61 @@ describe('BridgeThreadSessionManager', () => {
     const temp = await mkdtemp(join(tmpdir(), 'askx-session-test-'))
     const path = await realpath(temp)
     vi.spyOn(BridgeThreadSession.prototype, 'start').mockResolvedValue()
-    const request = vi.spyOn(BridgeThreadSession.prototype, 'request').mockImplementation(async method => {
+    let creationSession: BridgeThreadSession | undefined
+    let materialized = false
+    const stopped = vi.spyOn(BridgeThreadSession.prototype, 'stop')
+    const request = vi.spyOn(BridgeThreadSession.prototype, 'request').mockImplementation(async function(this: BridgeThreadSession, method, params) {
       if (method === 'project/list') return { data: [{ id: 'opaque', name: 'Project', roots: [{ path }] }], nextCursor: null }
       if (method === 'project/read') return { project: { roots: [{ path }] } }
+      if (method === 'thread/start') creationSession = this
+      if (method === 'thread/read' && params?.includeTurns) {
+        expect(this).toBe(creationSession)
+        materialized = true
+        throw new Error('-32601: list_turns is not supported yet')
+      }
+      if (method === 'thread/read') {
+        expect(this).not.toBe(creationSession)
+        expect(stopped.mock.contexts).toContain(creationSession)
+        if (!materialized) throw new Error('-32600: thread not loaded')
+      }
       return { thread: { id: 't', cwd: path, projectId: 'opaque' } }
     })
     const manager = new BridgeThreadSessionManager({ read: async () => ({ bridge: { ...defaultBridgeConfig(), paths: { ...defaultBridgeConfig().paths, codexHome: eventHome, stateDir: eventHome } } }) as AskXConfig }, async () => true)
     try {
       await expect(manager.startThread()).rejects.toThrow('Project path is required')
       expect(await manager.startThread(path)).toMatchObject({ id: 't', cwd: path, projectId: 'opaque' })
-      expect(request.mock.calls.find(call => call[0] === 'thread/start')?.[1]).toMatchObject({ cwd: path, projectId: 'opaque' })
+      expect(request.mock.calls.find(call => call[0] === 'thread/start')?.[1]).toMatchObject({ cwd: path, projectId: 'opaque', historyMode: 'paginated' })
+    } finally { manager.stop(); await rm(temp, { recursive: true, force: true }) }
+  })
+  it('stops an unfinished creation and does not publish it', async () => {
+    const temp = await mkdtemp(join(tmpdir(), 'askx-session-cancel-'))
+    const path = await realpath(temp)
+    let finishMaterialization!: () => void
+    let markMaterializationStarted!: () => void
+    const materializing = new Promise<void>(resolve => { finishMaterialization = resolve })
+    const reachedMaterialization = new Promise<void>(resolve => { markMaterializationStarted = resolve })
+    let creation: BridgeThreadSession | undefined
+    vi.spyOn(BridgeThreadSession.prototype, 'start').mockResolvedValue()
+    const stopped = vi.spyOn(BridgeThreadSession.prototype, 'stop')
+    const request = vi.spyOn(BridgeThreadSession.prototype, 'request').mockImplementation(async function(this: BridgeThreadSession, method) {
+      if (method === 'project/list') return { data: [{ id: 'p', name: 'Project', roots: [{ path }] }] }
+      if (method === 'project/read') return { project: { roots: [{ path }] } }
+      if (method === 'thread/start') {
+        creation = this
+        return { thread: { id: 't', cwd: path } }
+      }
+      markMaterializationStarted()
+      await materializing
+    })
+    const manager = new BridgeThreadSessionManager({ read: async () => ({ bridge: { ...defaultBridgeConfig(), paths: { ...defaultBridgeConfig().paths, codexHome: temp, stateDir: temp } } }) as AskXConfig }, async () => true)
+    try {
+      const starting = manager.startThread(path)
+      await reachedMaterialization
+      manager.stop()
+      expect(stopped.mock.contexts).toContain(creation)
+      finishMaterialization()
+      await expect(starting).rejects.toThrow('cancelled')
+      expect(request.mock.calls.filter(([method]) => method === 'thread/read')).toHaveLength(1)
     } finally { manager.stop(); await rm(temp, { recursive: true, force: true }) }
   })
 })
@@ -71,13 +116,25 @@ describe('per-turn execution ownership', () => {
     const stopped = vi.spyOn(BridgeThreadSession.prototype, 'stop').mockImplementation(() => {})
     let executing: BridgeThreadSession | undefined
     let rejectTurn = false
-    vi.spyOn(BridgeThreadSession.prototype, 'request').mockImplementation(async function(this: BridgeThreadSession, method) {
+    const request = vi.spyOn(BridgeThreadSession.prototype, 'request').mockImplementation(async function(this: BridgeThreadSession, method) {
       if (method === 'project/list') return { data: [{ id: 'p', name: 'Project', roots: [{ path }] }] }
       if (method === 'project/read') return { project: { roots: [{ path }] } }
+      if (method === 'thread/resume') {
+        subscribers.get(this)?.({ method: 'turn/completed', params: { threadId: 't', turn: { id: 'previous-turn', status: 'completed' } } })
+      }
       if (method === 'turn/start') {
         if (rejectTurn) throw new Error('turn start rejected')
         executing = this
-        if (early) subscribers.get(this)?.({ method: 'turn/completed', params: { threadId: 't', turn: { id: 'turn' } } })
+        subscribers.get(this)?.({ method: 'item/agentMessage/delta', params: { threadId: 't', turnId: 'previous-turn', itemId: 'old-answer', delta: 'Old content' } })
+        subscribers.get(this)?.({ method: 'turn/completed', params: { threadId: 't', turn: { id: 'previous-turn', status: 'completed' } } })
+        subscribers.get(this)?.({ method: 'turn/started', params: { threadId: 't', turn: { id: 'turn' } } })
+        subscribers.get(this)?.({ method: 'item/reasoning/summaryTextDelta', params: { threadId: 't', turnId: 'turn', itemId: 'reasoning', summaryIndex: 0, delta: 'Checking' } })
+        subscribers.get(this)?.({ method: 'item/agentMessage/delta', params: { threadId: 't', turnId: 'turn', itemId: 'answer', delta: 'Hel' } })
+        subscribers.get(this)?.({ method: 'item/agentMessage/delta', params: { threadId: 't', turnId: 'turn', itemId: 'answer', delta: 'lo' } })
+        if (early) {
+          subscribers.get(this)?.({ method: 'turn/completed', params: { threadId: 't', turn: { id: 'turn' } } })
+          expect(stopped.mock.contexts).not.toContain(this)
+        }
         return { turn: { id: 'turn' } }
       }
       return { thread: { id: 't', cwd: path } }
@@ -86,6 +143,12 @@ describe('per-turn execution ownership', () => {
     try {
       await expect(manager.interrupt('t', 'other')).rejects.toThrow('No matching')
       expect(await manager.startTurn('t', 'hello')).toEqual({ turnId: 'turn' })
+      expect(request).toHaveBeenCalledWith('turn/start', expect.objectContaining({ summary: 'concise' }))
+      await vi.waitFor(async () => expect((await manager.readConversation('t')).messages).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: 'reasoning', content: 'Checking', turnId: 'turn' }),
+        expect.objectContaining({ id: 'answer', content: 'Hello', turnId: 'turn' }),
+      ])))
+      expect((await manager.readConversation('t')).messages.some(item => item.id === 'old-answer')).toBe(false)
       expect(lockMocks.acquire).toHaveBeenCalledWith(temp, 't', expect.objectContaining({ signal: expect.any(AbortSignal) }))
       expect(await manager.isTurnActive('t')).toBe(!early)
       if (!early) {

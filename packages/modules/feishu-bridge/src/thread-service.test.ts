@@ -23,6 +23,18 @@ describe('BridgeThreadService', () => {
     const service = new BridgeThreadService({ request: async () => ({}) })
     await expect(service.startTurn('t-1', '  ')).rejects.toThrow('Message is required')
   })
+
+  it('retains native turn seconds and item milliseconds when reading history', async () => {
+    const service = new BridgeThreadService({ request: async () => ({ thread: {
+      id: 't', turns: [{ id: 'turn', startedAt: 1767225600, completedAt: 1767225620, items: [
+        { id: 'answer', type: 'agentMessage', startedAtMs: 1767225618100, completedAtMs: 1767225619950 },
+      ] }],
+    } }) })
+    expect((await service.readThread('t')).messages[0]).toMatchObject({
+      createdAt: '2026-01-01T00:00:18.100Z', completedAt: '2026-01-01T00:00:19.950Z',
+      turnStartedAt: '2026-01-01T00:00:00.000Z', turnCompletedAt: '2026-01-01T00:00:20.000Z',
+    })
+  })
 })
 
 
@@ -55,6 +67,20 @@ describe('current Codex paginated protocol', () => {
     } })
     expect(await service.readThread('t', 'page1', 1)).toMatchObject({ messages: [{ id: 'item', role: 'user', content: 'hello', turnId: 'turn' }], nextCursor: 'page2' })
     expect(calls).toEqual([{ method: 'thread/read', params: { threadId: 't' } }, { method: 'thread/items/list', params: { threadId: 't', turnId: undefined, cursor: 'page1', limit: 1, sortDirection: 'desc' } }])
+  })
+  it('keeps the older page anchored when the server only supports full history', async () => {
+    const ids = ['one', 'two', 'three']
+    const service = new BridgeThreadService({ request: async (method, params) => {
+      if (method === 'thread/items/list') throw new Error('-32601: thread/items/list is not supported yet')
+      return { thread: { id: 't', cwd: '/tmp', turns: params?.includeTurns ? [{ id: 'turn', items: ids.map(id => ({ id, type: 'agentMessage', text: id })) }] : [] } }
+    } })
+    const first = await service.readThread('t', undefined, 2)
+    expect(first.messages.map(item => item.id)).toEqual(['two', 'three'])
+    expect(first.nextCursor).toBeTruthy()
+    ids.push('four')
+    const older = await service.readThread('t', first.nextCursor!, 2)
+    expect(older.messages.map(item => item.id)).toEqual(['one'])
+    expect(older.nextCursor).toBeNull()
   })
 })
 
