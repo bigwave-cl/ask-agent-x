@@ -23,6 +23,26 @@ function fixture() {
   return { bridge, runs, release, relations };
 }
 
+test('observes only live group user messages from the SDK dispatcher', async () => {
+  const { bridge } = fixture();
+  bridge.health = { received: vi.fn() };
+  bridge.state.pendingReactions = () => [];
+  bridge.receive = vi.fn();
+  let dispatch;
+  bridge.ws.start = async ({ eventDispatcher }) => { dispatch = data => eventDispatcher.invoke(data, { needCheck: false }); };
+  await bridge.start();
+  const event = {
+    schema: '2.0',
+    header: { event_type: 'im.message.receive_v1' },
+    event: { message: { chat_type: 'group', message_id: 'event-a' }, sender: { sender_type: 'user' } },
+  };
+  await dispatch(event);
+  await dispatch({ ...event, event: { ...event.event, sender: { sender_type: 'app' } } });
+  await dispatch({ ...event, event: { ...event.event, message: { chat_type: 'p2p', message_id: 'event-b' } } });
+  expect(bridge.health.received).toHaveBeenCalledTimes(1);
+  expect(bridge.receive).toHaveBeenCalledTimes(3);
+});
+
 /** 每项任务提供完成事件，覆盖执行和 finally 资源释放。 */
 function job(chatId, threadId, replies) {
   let resolveDone;

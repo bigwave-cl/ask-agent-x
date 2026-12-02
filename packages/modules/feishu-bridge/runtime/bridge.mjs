@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { Agent } from "node:https";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +9,8 @@ import { resolveFeishuCredentials } from "@askx/core/bridge-credentials";
 import { RoutingCoordinator } from "./routing.mjs";
 import * as lark from "@larksuiteoapi/node-sdk";
 import { CodexClient } from "./codex_client.mjs";
+import { FeishuHealth, observeFeishuSocketHeartbeat } from "./feishu_health.mjs";
+import { monitorFeishuReceiver } from "./feishu_receiver_monitor.mjs";
 import { fetchHistory } from "./history.mjs";
 import { ProgressReply } from "./progress_reply.mjs";
 import { BridgeState } from "./state.mjs";
@@ -19,14 +22,50 @@ const config = fs.existsSync(configPath) ? JSON.parse(fs.readFileSync(configPath
 const codexHome = config.codexHome ?? path.join(os.homedir(), ".askx", "bridge", "codex-home");
 const authFile = config.authFile ?? path.join(os.homedir(), ".codex", "auth.json");
 const configFile = config.configFile ?? path.join(os.homedir(), ".codex", "config.toml");
+// SDK 默认日志可能包含请求凭据，只保留桥接层自己的脱敏错误信息。
+const sdkLogger = { error() {}, warn() {}, info() {}, debug() {}, trace() {} };
 
-async function createFeishu() {
-  const account = await resolveFeishuCredentials(config.feishu);
-  // SDK 默认日志可能包含请求凭据，只保留桥接层自己的脱敏错误信息。
-  const logger = { error() {}, warn() {}, info() {}, debug() {}, trace() {} };
-  const client = new lark.Client({ appId: account.appId, appSecret: account.appSecret, appType: lark.AppType.SelfBuild, domain: lark.Domain.Feishu, logger });
-  const ws = new lark.WSClient({ appId: account.appId, appSecret: account.appSecret, domain: lark.Domain.Feishu, logger });
-  return { client, ws };
+function createFeishu(account, health) {
+  const client = new lark.Client({ appId: account.appId, appSecret: account.appSecret, appType: lark.AppType.SelfBuild, domain: lark.Domain.Feishu, logger: sdkLogger });
+  health?.observeSends(client.im.message);
+  return { client, ws: createFeishuSocket(account, health) };
+}
+
+/** 每次接管使用新的 SDK 客户端，已关闭连接的回调不能更新运行状态。 */
+function createFeishuSocket(account, health) {
+  let closed = false;
+  const heartbeat = observeFeishuSocketHeartbeat(health);
+  // SDK 可能在异步获取连接地址后继续握手，关闭后禁止旧实例再建连。
+  const agent = new class extends Agent {
+    addRequest(request, options) {
+      if (closed) request.destroy(new Error("Feishu receiver is closed"));
+      else super.addRequest(request, options);
+    }
+  }();
+  const ws = new lark.WSClient({
+    appId: account.appId,
+    appSecret: account.appSecret,
+    domain: lark.Domain.Feishu,
+    agent,
+    loggerLevel: lark.LoggerLevel.trace,
+    logger: { ...sdkLogger, trace: heartbeat.trace },
+    onReady: heartbeat.ready,
+    onReconnecting: () => heartbeat.disconnected("reconnecting"),
+    onReconnected: heartbeat.ready,
+    onError: () => heartbeat.disconnected("failed"),
+  });
+  return {
+    start: ({ eventDispatcher }) => ws.start({
+      eventDispatcher: { invoke: (...args) => closed ? undefined : eventDispatcher.invoke(...args) },
+    }),
+    close: () => {
+      if (closed) return;
+      closed = true;
+      heartbeat.close();
+      ws.close({ force: true });
+      agent.destroy();
+    },
+  };
 }
 
 async function botOpenId(client) {
@@ -37,7 +76,7 @@ async function botOpenId(client) {
 }
 
 export class Bridge {
-  constructor({ client, ws, botId, state, codex, codexFactory = null, maxConcurrent = 1, perGroupConcurrent = 1, chatIds = [], imageWaitMs = 3000, relations = new BridgeRelationsStore(config.stateDir), adminOpenId = config.feishu?.adminOpenId, listProjects = null, normalizeProject = null, stateDir = config.stateDir ?? state.directory }) {
+  constructor({ client, ws, botId, state, health = null, codex, codexFactory = null, maxConcurrent = 1, perGroupConcurrent = 1, chatIds = [], imageWaitMs = 3000, relations = new BridgeRelationsStore(config.stateDir), adminOpenId = config.feishu?.adminOpenId, listProjects = null, normalizeProject = null, stateDir = config.stateDir ?? state.directory }) {
     this.stateDir = stateDir;
     this.normalizeProject = normalizeProject ?? (async (value) => {
       const { normalizeProjectPath } = await import("../project-service.js");
@@ -45,6 +84,7 @@ export class Bridge {
     });
     this.client = client;
     this.ws = ws;
+    this.health = health;
     this.botId = botId;
     this.chatIds = chatIds;
     this.relations = relations;
@@ -567,8 +607,17 @@ export class Bridge {
     for (const [messageId, reactionId] of this.state.pendingReactions()) {
       await this.removeProcessingReaction(messageId, reactionId);
     }
+    await this.connect();
+  }
+
+  async connect() {
     const dispatcher = new lark.EventDispatcher({}).register({
-      "im.message.receive_v1": (event) => this.receive(event),
+      "im.message.receive_v1": (event) => {
+        if (event?.message?.chat_type === "group" && event.message.message_id && event.sender?.sender_type === "user") {
+          this.health?.received();
+        }
+        return this.receive(event);
+      },
       "im.message.reaction.created_v1": () => {},
       "im.message.reaction.deleted_v1": () => {},
     });
@@ -602,16 +651,97 @@ export class Bridge {
 }
 
 async function check() {
-  const { client } = await createFeishu();
+  const { client } = createFeishu(await resolveFeishuCredentials(config.feishu));
   console.log(JSON.stringify({ botOpenId: await botOpenId(client) }));
 }
 
 async function serve() {
-  const { client, ws } = await createFeishu();
-  const bridge = new Bridge({ client, ws, botId: await botOpenId(client), state: new BridgeState(config.stateDir), codex: new CodexClient({ binary: config.codexBinary, codexHome, authFile, configFile, stateDir: config.stateDir }), codexFactory: () => new CodexClient({ binary: config.codexBinary, codexHome, authFile, configFile, stateDir: config.stateDir }), maxConcurrent: 3, perGroupConcurrent: 1 });
-  process.once("SIGTERM", () => { bridge.stop(); process.exit(0); });
-  process.once("SIGINT", () => { bridge.stop(); process.exit(0); });
-  await bridge.start();
+  const stateDir = config.stateDir ?? path.join(os.homedir(), ".askx", "bridge");
+  let releaseReceiverLock;
+  let returnOpenClawReceiver;
+  let health;
+  let bridge;
+  let stopReceiverMonitor;
+  let stopping = false;
+  let shutdownPromise;
+  const shutdown = () => shutdownPromise ??= (async () => {
+    try {
+      health?.close();
+      bridge?.stop();
+    } finally {
+      if (releaseReceiverLock) {
+        try { await returnOpenClawReceiver(); } finally { await releaseReceiverLock(); }
+      }
+    }
+  })();
+  let bootstrapDone;
+  const stop = (code = 0) => {
+    if (stopping) return;
+    stopping = true;
+    bridge?.ws.close();
+    void Promise.allSettled([bootstrapDone, stopReceiverMonitor?.()]).then(shutdown).then(() => process.exit(code), () => {
+      console.error("[bridge] Could not restore the OpenClaw Feishu receiver");
+      process.exit(74);
+    });
+  };
+  process.on("SIGTERM", () => stop());
+  process.on("SIGINT", () => stop());
+  if (process.connected) process.once("disconnect", () => stop());
+  bootstrapDone = (async () => {
+    const takeover = await import("../openclaw-takeover.js");
+    const { getOpenClawReceiverStatus } = await import("../openclaw-receiver.js");
+    const account = await resolveFeishuCredentials(config.feishu);
+    // 持锁、探测和接管始终使用启动时解析出的飞书应用身份。
+    const feishu = { ...config.feishu, appId: account.appId };
+    returnOpenClawReceiver = () => takeover.releaseOpenClawTakeover(stateDir, account.appId);
+    if (stopping) return;
+    releaseReceiverLock = await takeover.acquireFeishuReceiverLock(account.appId);
+    if (stopping) return;
+    await takeover.acquireOpenClawTakeover(feishu, stateDir);
+    if (stopping) return;
+    health = new FeishuHealth(stateDir, process.ppid, process.env.ASKX_BRIDGE_RUN_ID ?? null);
+    const { client, ws } = createFeishu(account, health);
+    const botId = await botOpenId(client);
+    if (stopping) return;
+    bridge = new Bridge({ client, ws, botId, health, stateDir, state: new BridgeState(stateDir), codex: new CodexClient({ binary: config.codexBinary, codexHome, authFile, configFile, stateDir }), codexFactory: () => new CodexClient({ binary: config.codexBinary, codexHome, authFile, configFile, stateDir }), maxConcurrent: 3, perGroupConcurrent: 1 });
+    await bridge.start();
+    if (stopping) return;
+    if (process.connected) process.send({ type: "bridge-started" }, () => {});
+    stopReceiverMonitor = monitorFeishuReceiver({
+      probe: () => getOpenClawReceiverStatus(feishu, { fresh: true }),
+      acquire: () => takeover.acquireOpenClawTakeover(feishu, stateDir),
+      pause: () => {
+        bridge.ws.close();
+        health.setConnection("reconnecting");
+      },
+      resume: async () => {
+        bridge.ws = createFeishuSocket(account, health);
+        try {
+          await bridge.connect();
+        } catch (error) {
+          bridge.ws.close();
+          throw error;
+        }
+      },
+      setOwnershipUnknown: (unknown) => health.setOwnershipUnknown(unknown),
+    });
+  })();
+  try {
+    await bootstrapDone;
+  } catch (error) {
+    if (stopping) return;
+    health?.setConnection("failed");
+    try {
+      await shutdown();
+    } catch {
+      console.error("[bridge] Could not restore the OpenClaw Feishu receiver");
+      process.exitCode = 74;
+      return;
+    }
+    const conflict = error?.code === "receiver_conflict" || error?.code === 73;
+    console.error(conflict ? "[bridge] This Feishu application already has a local Relay receiver" : "[bridge] Could not start the Feishu receiver");
+    process.exitCode = conflict ? 73 : 74;
+  }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -622,7 +752,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       process.exit(1);
     });
   } else if (action === "--serve") {
-    serve().catch((error) => { console.error(`[bridge] ${error.message}`); process.exitCode = 1; });
+    serve().then(() => {
+      if (process.exitCode) process.exit(process.exitCode);
+    }).catch((error) => { console.error(`[bridge] ${error.message}`); process.exit(1); });
   } else {
     console.error("Use --check or --serve");
     process.exitCode = 1;

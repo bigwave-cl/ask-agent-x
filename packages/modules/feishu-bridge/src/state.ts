@@ -12,6 +12,8 @@ export interface BridgeStateRecord {
   runtimeStatus: 'stopped' | 'starting' | 'running' | 'scheduled_off' | 'stopping' | 'updating' | 'failed'
   /** 当前 runtime PID。 */
   pid: number | null
+  /** 当前受管启动的身份，用于排除上次运行留下的健康快照。 */
+  runId?: string | null
   /** 最近一次服务操作。 */
   operationId: string | null
   /** 最近错误。 */
