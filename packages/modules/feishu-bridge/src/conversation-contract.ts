@@ -67,6 +67,12 @@ export interface BridgeConversationItem {
   status: BridgeConversationStatus
   /** 消息的 ISO 创建时间。 */
   createdAt: string | null
+  /** 消息结束的 ISO 时间。 */
+  completedAt?: string
+  /** 该消息所属轮次开始执行的 ISO 时间。 */
+  turnStartedAt?: string
+  /** 该消息所属轮次结束执行的 ISO 时间。 */
+  turnCompletedAt?: string
   /** 关联客户端待确认消息的稳定标识。 */
   clientMessageId?: string
   /** 用户消息来源。 */

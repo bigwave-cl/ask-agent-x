@@ -8,6 +8,13 @@ export function conversationRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 }
 
+/** 将 Codex 的 Unix 时间或 ISO 字符串统一为可持久化的时间。 */
+export function conversationTimestamp(value: unknown, unit: 'seconds' | 'milliseconds'): string | undefined {
+  const date = typeof value === 'number' ? new Date(unit === 'seconds' ? value * 1000 : value)
+    : typeof value === 'string' ? new Date(value) : null
+  return date && Number.isFinite(date.getTime()) ? date.toISOString() : undefined
+}
+
 /** 剥离已知旧来源前缀；用于历史用户正文及其标题预览。 */
 export function normalizeLegacyContent(content: string): string {
   return content.replace(legacyPrefix, '')
@@ -50,12 +57,18 @@ export function normalizeConversationItem(value: unknown, turnId: string | null 
   const source: BridgeConversationSource | undefined = legacy ? { channel: 'feishu', chatId: legacy[1]!, messageId: legacy[2]!, senderId: legacy[3]!, projectPath: legacy[4]! } : undefined
   const content = (role === 'user' ? normalizeLegacyContent(rawContent) : rawContent).slice(0, 262144)
   /** 空用户图片消息保留身份，助手的 item/started 也允许正文暂时为空。 */
-  const createdAt = typeof item.createdAt === 'number' ? new Date(item.createdAt * 1000) : typeof item.createdAt === 'string' ? new Date(item.createdAt) : null
+  const createdAt = conversationTimestamp(item.startedAtMs, 'milliseconds') ?? conversationTimestamp(item.createdAt, 'seconds')
+  /** 原生 item 完成时间独立于轮次终态。 */
+  const completedAt = conversationTimestamp(item.completedAtMs, 'milliseconds') ?? conversationTimestamp(item.completedAt, 'seconds')
+  /** 整轮历史的时间来自外层 turn。 */
+  const turnStartedAt = conversationTimestamp(item.turnStartedAt, 'seconds')
+  const turnCompletedAt = conversationTimestamp(item.turnCompletedAt, 'seconds')
   const clientMessageId = typeof item.clientId === 'string' ? item.clientId : typeof item.clientMessageId === 'string' ? item.clientMessageId : undefined
   const changes = Array.isArray(item.changes) ? item.changes : []
   return {
     id, turnId: typeof item.turnId === 'string' ? item.turnId : turnId, role, kind, content,
-    status: normalizeConversationStatus(item.status), createdAt: createdAt && Number.isFinite(createdAt.getTime()) ? createdAt.toISOString() : null,
+    status: normalizeConversationStatus(item.status), createdAt: createdAt ?? null,
+    ...(completedAt ? { completedAt } : {}), ...(turnStartedAt ? { turnStartedAt } : {}), ...(turnCompletedAt ? { turnCompletedAt } : {}),
     ...(source ? { source } : {}), ...(clientMessageId ? { clientMessageId } : {}),
     ...(typeof item.phase === 'string' ? { phase: item.phase } : {}),
     ...(kind === 'plan' && Array.isArray(item.plan) ? { plan: item.plan.map(value => {

@@ -2,7 +2,19 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync, unlinkSync, statSync, realpathSync, watch } from 'node:fs'
 import { resolve, join } from 'node:path'
 import type { BridgeConversationEvent, BridgeConversationItem, BridgeConversationSnapshot, BridgeConversationSource, BridgeConversationTurn } from './conversation-contract.js'
-import { conversationRecord, normalizeConversationItem, normalizeConversationStatus } from './conversation-normalizer.js'
+import { conversationRecord, conversationTimestamp, normalizeConversationItem, normalizeConversationStatus } from './conversation-normalizer.js'
+
+/** 轮次起止时间及各消息完成时刻，与事件保留期分开持久化。 */
+interface RunTiming {
+  /** 执行开始时间。 */
+  turnStartedAt?: string
+  /** 执行进入终态的时间。 */
+  turnCompletedAt?: string
+  /** 按原生消息标识索引的开始时间。 */
+  startedItems?: Record<string, string>
+  /** 按原生消息标识索引的完成时间。 */
+  completedItems?: Record<string, string>
+}
 
 /** 持久化来源不随有界事件队列清理，且不重复存储聊天正文。 */
 interface SourceRecord {
@@ -14,6 +26,8 @@ interface SourceRecord {
   itemIds: string[]
   /** 渠道来源快照。 */
   source: BridgeConversationSource
+  /** 长期保留的执行和消息时间。 */
+  timing?: RunTiming
 }
 /** 一个执行分区的原子快照，始终只有创建它的进程写入。 */
 interface RunRecord {
@@ -38,6 +52,42 @@ function key(value: string): string { return createHash('sha256').update(value).
 function atomicWrite(path: string, value: unknown): void {
   writeFileSync(`${path}.tmp`, JSON.stringify(value), { mode: 0o600 })
   renameSync(`${path}.tmp`, path)
+}
+
+/** 为助手文本、公开推理摘要和工具记录分段用时。 */
+function isTimedItem(item: BridgeConversationItem): boolean {
+  return item.role === 'tool' || (item.role === 'assistant' && (item.kind === 'message' || item.kind === 'reasoning'))
+}
+
+/** 从旧日志中恢复同一执行的成对状态时间和已完成回答时间。 */
+function legacyTiming(record: RunRecord): RunTiming | undefined {
+  /** 只读原生身份已绑定并记录明确终态的分区，忽略进程丢失等推断状态。 */
+  const turn = record.turn
+  if (!turn.id || turn.status === 'inProgress' || turn.error) return
+  /** 沿既有分区顺序校验事件归属。 */
+  const events = record.events.filter(event => event.threadId === record.threadId && event.runId === turn.runId)
+  /** 首个已绑定的 inProgress 状态才代表该次执行的开始。 */
+  const start = events.find(event => event.type === 'turn.status' && event.turn.id === turn.id && event.turn.runId === turn.runId && event.turn.status === 'inProgress')
+  /** 明确终态必须同属该轮次以及该执行分区。 */
+  const end = events.findLast(event => event.type === 'turn.status' && event.turn.id === turn.id && event.turn.runId === turn.runId && event.turn.status === turn.status)
+  if (start?.type !== 'turn.status' || end?.type !== 'turn.status' || start.sequence >= end.sequence) return
+  const turnStartedAt = conversationTimestamp(start.turn.updatedAt, 'seconds')
+  const turnCompletedAt = conversationTimestamp(end.turn.updatedAt, 'seconds')
+  if (!turnStartedAt || !turnCompletedAt || turnStartedAt > turnCompletedAt) return
+  /** 只使用首个进行中及已完成的匹配消息事件作为分段边界。 */
+  const startedItems: Record<string, string> = Object.create(null)
+  const completedItems: Record<string, string> = Object.create(null)
+  for (const event of events) {
+    if (event.type !== 'item.upsert' || event.sequence <= start.sequence || event.sequence >= end.sequence) continue
+    const { item } = event
+    if (item.turnId !== turn.id || !isTimedItem(item)) continue
+    /** 某些旧事件仅包含观察时间。 */
+    const observedAt = conversationTimestamp(event.createdAt, 'seconds')
+    if (!observedAt || observedAt < turnStartedAt || observedAt > turnCompletedAt) continue
+    if (item.status === 'inProgress' && !completedItems[item.id]) startedItems[item.id] ??= observedAt
+    if (item.status === 'completed') completedItems[item.id] ??= observedAt
+  }
+  return { turnStartedAt, turnCompletedAt, startedItems, completedItems }
 }
 
 /** 共享来源与跨进程事件的唯一存储 owner。 */
@@ -132,12 +182,21 @@ export class BridgeConversationStore {
   }
   /** 快照不依赖有界队列，长执行不会丢失前面的消息和来源。 */
   read(threadId: string): BridgeConversationSnapshot {
-    const records = this.records().filter(record => record.threadId === threadId && record.events.some(event => event.type === 'turn.status'))
+    return this.snapshot(this.threadRecords(threadId))
+  }
+  /** 读取指定会话的执行分区。 */
+  private threadRecords(threadId: string): RunRecord[] {
+    /** 每个执行分区自创建起就有一条用户消息，目录通知分区没有消息。 */
+    return this.records().filter(record => record.threadId === threadId && record.messages.length > 0)
+  }
+  /** 用已有分区生成快照，让历史读取和快照共用同一次磁盘扫描。 */
+  private snapshot(records: RunRecord[]): BridgeConversationSnapshot {
     return { namespace: this.namespace, messages: records.flatMap(record => record.messages), turn: records.at(-1)?.turn ?? null }
   }
   /** 按稳定身份补回来源并合并实时记录，禁止通过相同文本猜测身份。 */
   mergeHistory(threadId: string, history: BridgeConversationItem[], includeLive = true): BridgeConversationSnapshot {
-    const snapshot = this.read(threadId)
+    const records = this.threadRecords(threadId)
+    const snapshot = this.snapshot(records)
     const sources: SourceRecord[] = []
     try {
       const directory = join(this.sourcesDirectory, key(threadId))
@@ -149,9 +208,33 @@ export class BridgeConversationStore {
       }
     } catch { /* 旧会话可能尚无独立来源记录。 */ }
     const messages = new Map<string, BridgeConversationItem>()
+    /** 用户身份仅参与来源补全，轮次时间按原生轮次归属。 */
+    const timingByTurn = new Map(sources.flatMap(source => source.turnId && source.timing ? [[source.turnId, source.timing] as const] : []))
+    /** 已写入新格式时间的轮次无需再从有界事件推断。 */
+    for (const record of records) {
+      if (!record.turn.id || timingByTurn.has(record.turn.id)) continue
+      const timing = legacyTiming(record)
+      if (timing) timingByTurn.set(record.turn.id, timing)
+    }
     for (const item of history) {
       const source = sources.find(source => source.itemIds.includes(item.id) || (item.clientMessageId && source.clientMessageId === item.clientMessageId))
-      messages.set(item.id, source ? { ...item, source: source.source, clientMessageId: source.clientMessageId } : item)
+      /** 优先使用原生消息自带的时间。 */
+      const timing = item.turnId ? timingByTurn.get(item.turnId) : undefined
+      /** 来源文件只按实际保存的消息键恢复起止时刻。 */
+      const startedItems = timing?.startedItems
+      const completedItems = timing?.completedItems
+      const createdAt = item.createdAt ?? (startedItems && Object.hasOwn(startedItems, item.id) ? startedItems[item.id] : undefined) ?? source?.source.createdAt ?? null
+      const completedAt = item.completedAt ?? (completedItems && Object.hasOwn(completedItems, item.id) ? completedItems[item.id] : undefined)
+      const turnStartedAt = item.turnStartedAt ?? timing?.turnStartedAt
+      const turnCompletedAt = item.turnCompletedAt ?? timing?.turnCompletedAt
+      messages.set(item.id, {
+        ...item,
+        createdAt,
+        ...(source ? { source: source.source, clientMessageId: source.clientMessageId } : {}),
+        ...(completedAt ? { completedAt } : {}),
+        ...(turnStartedAt ? { turnStartedAt } : {}),
+        ...(turnCompletedAt ? { turnCompletedAt } : {}),
+      })
     }
     for (const item of snapshot.messages) {
       if (!includeLive && !messages.has(item.id)) continue
@@ -159,7 +242,11 @@ export class BridgeConversationStore {
       if (item.id.startsWith('client-') && [...messages.values()].some(existing => existing.clientMessageId === item.clientMessageId)) continue
       const previous = messages.get(item.id)
       const live = snapshot.turn?.status === 'inProgress' && item.turnId === snapshot.turn.id
-      messages.set(item.id, previous && previous.status !== 'inProgress' && !live ? { ...item, ...previous, ...(item.source ? { source: item.source } : {}) } : { ...previous, ...item })
+      /** 按轮次状态选择历史或实时快照，并保留已累计的公开摘要。 */
+      const merged = previous && previous.status !== 'inProgress' && !live ? { ...item, ...previous, ...(item.source ? { source: item.source } : {}) } : { ...previous, ...item }
+      if (merged.kind === 'reasoning' && !merged.content) merged.content = item.content || previous?.content || ''
+      merged.createdAt ??= previous?.createdAt ?? item.createdAt
+      messages.set(item.id, merged)
     }
     return { ...snapshot, messages: [...messages.values()] }
   }
@@ -192,9 +279,14 @@ export class BridgeConversationRun {
   private timer: ReturnType<typeof setTimeout> | undefined
   /** 稳定的用户消息服务端标识。 */
   private userIds: string[] = []
+  /** 启动和终态时间以首次观测到的运行事件为准。 */
+  private timing: RunTiming = {}
+  /** 用户消息首次被桥接接收的时间。 */
+  private readonly userCreatedAt: string
   constructor(private readonly store: BridgeConversationStore, private readonly threadId: string, private readonly source: BridgeConversationSource, private readonly clientMessageId: string, content: string) {
     this.turn = { id: null, runId: this.runId, channel: source.channel, status: 'inProgress', updatedAt: new Date().toISOString(), canInterrupt: source.channel === 'web' }
-    this.upsert({ id: `client-${clientMessageId}`, turnId: null, role: 'user', kind: 'message', content, createdAt: source.createdAt ?? new Date().toISOString(), status: 'inProgress', source: { ...source }, clientMessageId })
+    this.userCreatedAt = source.createdAt ?? this.turn.updatedAt
+    this.upsert({ id: `client-${clientMessageId}`, turnId: null, role: 'user', kind: 'message', content, createdAt: this.userCreatedAt, status: 'inProgress', source: { ...source }, clientMessageId })
     this.publish({ type: 'turn.status', turn: { ...this.turn } })
     this.catalogChanged()
     this.persistSource()
@@ -210,6 +302,8 @@ export class BridgeConversationRun {
   /** 提交当前 item；用户占位仅通过稳定 clientMessageId 替换。 */
   private upsert(item: BridgeConversationItem): void {
     if (item.role === 'user' && !item.id.startsWith('client-')) this.items.delete(`client-${this.clientMessageId}`)
+    if (this.timing.turnStartedAt) item.turnStartedAt = this.timing.turnStartedAt
+    if (this.timing.turnCompletedAt) item.turnCompletedAt = this.timing.turnCompletedAt
     this.items.set(item.id, item)
     this.publish({ type: 'item.upsert', item: structuredClone(item) })
   }
@@ -221,7 +315,13 @@ export class BridgeConversationRun {
   }
   /** 来源不包含正文，执行结束后的头像补全仍可安全更新。 */
   private persistSource(): void {
-    this.store.saveSource(this.threadId, this.runId, { turnId: this.turn.id, clientMessageId: this.clientMessageId, itemIds: [...this.userIds], source: { ...this.source } })
+    this.store.saveSource(this.threadId, this.runId, {
+      turnId: this.turn.id,
+      clientMessageId: this.clientMessageId,
+      itemIds: [...this.userIds],
+      source: { ...this.source, createdAt: this.userCreatedAt },
+      timing: this.timing,
+    })
   }
   /** 通知所有页面刷新目录。 */
   catalogChanged(title?: string): void {
@@ -229,15 +329,41 @@ export class BridgeConversationRun {
     this.publish({ type: 'catalog.changed' })
     if (this.turn.status !== 'inProgress') this.flush()
   }
-  /** 完成所有未结束过程，迟到的协议增量不得改变终态。 */
-  status(status: BridgeConversationTurn['status'], error?: string): void {
+  /**
+   * 完成所有未结束过程，迟到的协议增量不得改变终态。
+   * @param completedAt Codex 提供的轮次结束时间，缺失时记录本地观测时间。
+   */
+  status(status: BridgeConversationTurn['status'], error?: string, completedAt?: string): void {
     if (this.turn.status !== 'inProgress') return
     this.turn = { ...this.turn, status, updatedAt: new Date().toISOString(), canInterrupt: status === 'inProgress' && this.source.channel === 'web', ...(error ? { error } : {}) }
-    if (status !== 'inProgress') for (const item of [...this.items.values()]) {
-      if (item.status === 'inProgress') this.upsert({ ...item, status, ...(item.plan && status === 'completed' ? { plan: item.plan.map(step => ({ ...step, status: 'completed' as const })) } : {}) })
+    if (status !== 'inProgress') {
+      const turnCompletedAt = completedAt ?? this.turn.updatedAt
+      this.timing.turnCompletedAt = turnCompletedAt
+      for (const item of [...this.items.values()]) {
+        /** 缺少消息完成通知时，仅在成功轮次结束后用终态时间补足。 */
+        const itemCompletedAt = item.completedAt ?? (isTimedItem(item) && item.status === 'inProgress' && status === 'completed' ? turnCompletedAt : undefined)
+        if (isTimedItem(item)) this.rememberItemTiming({ ...item, ...(itemCompletedAt ? { completedAt: itemCompletedAt } : {}) })
+        this.upsert({
+          ...item,
+          status: item.status === 'inProgress' ? status : item.status,
+          ...(itemCompletedAt ? { completedAt: itemCompletedAt } : {}),
+          ...(item.status === 'inProgress' && item.plan && status === 'completed' ? { plan: item.plan.map(step => ({ ...step, status: 'completed' as const })) } : {}),
+        })
+      }
     }
     this.publish({ type: 'turn.status', turn: { ...this.turn } })
     if (status !== 'inProgress') { this.persistSource(); this.catalogChanged(); this.flush() }
+  }
+  /** 缓存稳定消息标识的起止时间，随完成事件和轮次终态持久化。 */
+  private rememberItemTiming(item: BridgeConversationItem): void {
+    if (item.createdAt) {
+      this.timing.startedItems ??= Object.create(null) as Record<string, string>
+      this.timing.startedItems[item.id] = item.createdAt
+    }
+    if (item.completedAt) {
+      this.timing.completedItems ??= Object.create(null) as Record<string, string>
+      this.timing.completedItems[item.id] = item.completedAt
+    }
   }
   /** 异步身份查询只更新本执行的来源，不重放旧正文。 */
   updateProfile(profile: { displayName?: string; avatarUrl?: string }): void {
@@ -254,16 +380,40 @@ export class BridgeConversationRun {
     const turnId = typeof rawTurn.id === 'string' ? rawTurn.id : typeof params.turnId === 'string' ? params.turnId : null
     if (this.turn.id && turnId && this.turn.id !== turnId) return
     if (turnId) this.turn.id = turnId
-    if (method === 'turn/started') { this.status('inProgress'); this.persistSource() }
+    if (method === 'turn/started') {
+      /** 真实开始通知可以校正 RPC 确认时记录的本地时间。 */
+      const startedAt = conversationTimestamp(rawTurn.startedAt, 'seconds') ?? this.timing.turnStartedAt ?? new Date().toISOString()
+      if (startedAt !== this.timing.turnStartedAt) {
+        this.timing.turnStartedAt = startedAt
+        for (const item of [...this.items.values()]) this.upsert({ ...item })
+        this.status('inProgress')
+        this.persistSource()
+      }
+    }
     if (method === 'bridge/sessionClosed') { this.status('failed', 'Execution process exited / 执行进程已退出'); return }
     if (method === 'error') { if (params.willRetry === false) this.status('failed', 'Execution failed / 执行失败'); return }
     if (method === 'item/started' || method === 'item/completed') {
       const item = normalizeConversationItem(params.item, this.turn.id)
       if (item) {
+        /** 保留当前消息首次进入终态时的时间。 */
+        const previous = this.items.get(item.id)
         item.status = method === 'item/started' ? 'inProgress' : item.status
+        if (isTimedItem(item)) {
+          item.createdAt ??= previous?.createdAt ?? (method === 'item/started' ? new Date().toISOString() : null)
+          if (previous?.completedAt) item.completedAt ??= previous.completedAt
+          if (previous?.phase) item.phase ??= previous.phase
+        }
+        // 空摘要的 item 快照不能清掉已接收的公开增量。
+        if (item.kind === 'reasoning' && !item.content) item.content = previous?.content ?? ''
         if (item.role === 'user') {
           item.source = { ...this.source }; item.clientMessageId = this.clientMessageId
+          item.createdAt ??= this.userCreatedAt
           if (!this.userIds.includes(item.id)) this.userIds.push(item.id)
+          this.persistSource()
+        }
+        if (method === 'item/completed' && item.status === 'completed' && isTimedItem(item)) {
+          item.completedAt ??= previous?.completedAt ?? new Date().toISOString()
+          this.rememberItemTiming(item)
           this.persistSource()
         }
         this.upsert(item)
@@ -276,6 +426,7 @@ export class BridgeConversationRun {
       if (old && old.status !== 'inProgress') return
       const item = old ? structuredClone(old) : normalizeConversationItem({ id, type: method.includes('reasoning') ? 'reasoning' : method.includes('commandExecution') ? 'commandExecution' : 'agentMessage' }, this.turn.id)
       if (!item) return
+      if (isTimedItem(item)) item.createdAt ??= new Date().toISOString()
       if (method.includes('reasoning')) {
         const summaries = this.summaries.get(id) ?? new Map<number, string>()
         const index = typeof params.summaryIndex === 'number' ? params.summaryIndex : 0
@@ -292,7 +443,13 @@ export class BridgeConversationRun {
       const item = normalizeConversationItem({ id: `plan-${this.turn.id}`, type: 'plan', explanation: params.explanation, plan: params.plan, status: 'inProgress' }, this.turn.id)
       if (item) this.upsert(item)
     }
-    if (method === 'turn/completed') this.status(normalizeConversationStatus(rawTurn.status))
-    if (['turn/failed', 'turn/aborted', 'turn/interrupted'].includes(method)) this.status(method === 'turn/failed' ? 'failed' : 'interrupted')
+    if (['turn/completed', 'turn/failed', 'turn/aborted', 'turn/interrupted'].includes(method)) {
+      /** 完成通知仍可补回更早的原生开始时间。 */
+      const startedAt = conversationTimestamp(rawTurn.startedAt, 'seconds')
+      if (startedAt) this.timing.turnStartedAt = startedAt
+      /** 终态统一使用轮次携带的结束时间，包括原生中断和失败。 */
+      const status = method === 'turn/completed' ? normalizeConversationStatus(rawTurn.status) : method === 'turn/failed' ? 'failed' : 'interrupted'
+      this.status(status, undefined, conversationTimestamp(rawTurn.completedAt, 'seconds'))
+    }
   }
 }
