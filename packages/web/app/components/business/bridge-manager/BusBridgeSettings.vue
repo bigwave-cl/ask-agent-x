@@ -40,7 +40,7 @@ const open = defineModel<boolean>('open', { default: false })
 /** 退场动画完成后通知动态宿主释放实例。 */
 const emit = defineEmits<{ afterClose: [] }>()
 /** 翻译入口。 */
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const toast = useToast()
 /** 服务端配置草稿。 */
 const config = ref<Config | null>(null)
@@ -51,6 +51,8 @@ let logsGeneration = 0
 const serviceLastError = computed(() => status.value?.lastError)
 /** 使用共享状态 owner 提供的准确运行状态文案。 */
 const serverStatusLabel = computed(() => t(statusIndicator.value.labelKey))
+/** 按界面语言显示本次飞书连接成功收发的时间。 */
+const messageTimeFormat = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'medium' }))
 /** 设置分区枚举。 */
 const tab = computed<'server' | 'config' | 'feishu'>({
     get: () => settingsTab.value === 'service' ? 'server' : settingsTab.value,
@@ -84,16 +86,39 @@ async function loadLogs(): Promise<void> {
     }
     catch { if (current === logsGeneration) toast.error(t('bridge.logsLoadError')) }
 }
+/** 服务操作与确认文案使用相同动作键。 */
+type ServiceAction = 'start' | 'stop' | 'restart' | 'update'
+/** 当前服务操作或配置保存的确认框。 */
+let confirmation: ConfirmController | undefined
+/** 说明飞书接收权的变化，确认后才执行操作。 */
+function action(name: ServiceAction): void {
+    if (!config.value || busy.value) return
+    confirmation?.destroy()
+    confirmation = useConfirm({
+        title: t(`bridge.${name}`),
+        desc: t(`bridge.serviceConfirmation.${name}`),
+        cancelText: t('common.cancel'),
+        okText: t(`bridge.${name}`),
+        onOk: done => runServiceAction(name, done),
+    })
+}
 /** 即时服务控制只使用已保存版本。 */
-async function action(name: string): Promise<void> {
+async function runServiceAction(name: ServiceAction, done: () => void): Promise<void> {
     if (!config.value || busy.value) return
     busy.value = true
     const current = generation
     try {
         await $fetch('/api/bridge/action', { method: 'POST', body: { action: name, revision: config.value.revision, confirmation: true } })
-        if (current === generation) { await refreshStatus(true); if (current === generation) toast.success(t('bridge.actionApplied')) }
+        if (current === generation) await refreshStatus(true)
+        if (current === generation) {
+            done()
+            toast.success(t('bridge.actionApplied'))
+        }
     }
-    catch { if (current === generation) toast.error(t('bridge.loadError')) }
+    catch {
+        if (current === generation) await refreshStatus(true)
+        if (current === generation) toast.error(t('bridge.loadError'))
+    }
     finally { if (current === generation) busy.value = false }
 }
 /** 检测本机 OpenClaw 应用，不读取密钥。 */
@@ -120,8 +145,6 @@ async function test(): Promise<void> {
     catch { if (current === generation) toast.error(t('bridge.loadError')) }
     finally { if (current === generation) busy.value = false }
 }
-/** 当前保存确认框，随设置面板释放。 */
-let confirmation: ConfirmController | undefined
 /** 保存当前区配置，冲突时重新读取版本。 */
 function save(): void {
     if (!config.value || busy.value) return
@@ -244,6 +267,35 @@ onUnmounted(() => { generation += 1; logsGeneration += 1; confirmation?.destroy(
                                 aria-hidden="true"
                             />{{ serverStatusLabel }}</span>
                         </div>
+                        <dl
+                            v-if="status?.runtimeStatus === 'running'"
+                            class="grid gap-1.5 text-sm text-muted-foreground"
+                        >
+                            <div class="flex flex-wrap justify-between gap-x-3">
+                                <dt>{{ t('bridge.messaging.lastReceivedAt') }}</dt>
+                                <dd>
+                                    <time
+                                        v-if="status.lastReceivedAt"
+                                        :datetime="status.lastReceivedAt"
+                                    >{{ messageTimeFormat.format(new Date(status.lastReceivedAt)) }}</time>
+                                    <template v-else>
+                                        {{ t('bridge.messaging.noActivity') }}
+                                    </template>
+                                </dd>
+                            </div>
+                            <div class="flex flex-wrap justify-between gap-x-3">
+                                <dt>{{ t('bridge.messaging.lastSentAt') }}</dt>
+                                <dd>
+                                    <time
+                                        v-if="status.lastSentAt"
+                                        :datetime="status.lastSentAt"
+                                    >{{ messageTimeFormat.format(new Date(status.lastSentAt)) }}</time>
+                                    <template v-else>
+                                        {{ t('bridge.messaging.noActivity') }}
+                                    </template>
+                                </dd>
+                            </div>
+                        </dl>
                         <div class="flex flex-wrap gap-2">
                             <Button
                                 :size="36"
