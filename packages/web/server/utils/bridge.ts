@@ -19,13 +19,17 @@ export const bridgeModule = createFeishuBridgeModule(bridgeServiceManager)
 export const bridgeModuleRegistry = new ModuleRegistry()
 bridgeModuleRegistry.register(bridgeModule)
 
+/** 本地 Codex 操作使用进程与工作时段判断可用性。 */
+async function canOperateLocally(): Promise<boolean> {
+    /** 执行前读取共享服务状态。 */
+    const status = await bridgeServiceManager.status()
+    return status.runtimeStatus === 'running' && status.insideWindow
+}
+
 /** Web 聊天使用的桥接 thread 会话 owner。 */
 export const bridgeThreadSessionManager = new BridgeThreadSessionManager(
     settingsStore,
-    async () => {
-        const status = await bridgeServiceManager.status()
-        return status.runtimeStatus === 'running' && status.healthy && status.insideWindow
-    },
+    canOperateLocally,
 )
 
 /** Web 项目能力由 Codex API 提供，不使用本地 registry。 */
@@ -38,11 +42,7 @@ export const bridgeSessionCatalogService = new BridgeSessionCatalogService(bridg
 export const bridgeCatalogActions = new BridgeCatalogActions({
     rpc: bridgeThreadSessionManager,
     projects: bridgeProjectService,
-    canOperate: async () => {
-        /** 执行前核验实际服务状态和工作时间。 */
-        const status = await bridgeServiceManager.status()
-        return status.runtimeStatus === 'running' && status.healthy && status.insideWindow
-    },
+    canOperate: canOperateLocally,
     readRelations: async () => {
         /** 读取当前配置对应的关联目录，不缓存用户路径。 */
         const config = await settingsStore.read()

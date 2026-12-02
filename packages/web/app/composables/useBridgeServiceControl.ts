@@ -1,27 +1,17 @@
 import { computed, defineAsyncComponent, defineComponent, h, inject, nextTick, onScopeDispose, onMounted, onUnmounted, provide, readonly, ref, type ComputedRef, type InjectionKey, type Ref } from 'vue'
+import type { BridgeServiceStatus } from '@askx/module-feishu-bridge/service-manager'
 import { mountComponent } from '../utils/componentMount'
 
 /** 页面消费的桥接运行状态，来自服务端唯一状态接口。 */
-export interface BridgeServiceSnapshot {
-    /** 实际进程状态。 */
-    runtimeStatus: 'stopped' | 'starting' | 'running' | 'scheduled_off' | 'stopping' | 'updating' | 'failed'
-    /** 用户保存的启停意图。 */
-    desiredState: 'enabled' | 'disabled'
-    /** 运行健康检查结果。 */
-    healthy: boolean
-    /** 当前是否位于允许工作时间。 */
-    insideWindow: boolean
-    /** 下一个工作时间边界。 */
-    nextTransitionAt: string | null
-    /** 最近一次服务错误原因。 */
-    lastError: string | null
-}
+export type BridgeServiceSnapshot = Pick<BridgeServiceStatus,
+    'runtimeStatus' | 'desiredState' | 'healthy' | 'messagingStatus' | 'lastReceivedAt' | 'lastSentAt' | 'insideWindow' | 'nextTransitionAt' | 'lastError'
+>
 
 /** 同一桥接页面共享的状态与交互准入契约。 */
 export interface BridgeServiceControl {
     /** 最近一次完成核验的服务状态，只允许 owner 写入。 */
     status: Readonly<Ref<BridgeServiceSnapshot | null>>
-    /** 服务健康、运行且处于工作时间时允许桥接操作。 */
+    /** 服务进程运行且处于工作时间时允许本地操作。 */
     ready: ComputedRef<boolean>
     /** 服务状态圆点颜色与本地化文案键。 */
     statusIndicator: ComputedRef<{
@@ -71,16 +61,26 @@ export function createBridgeServiceControl(
     /** 合并轮询与点击产生的并发状态读取。 */
     let flight: Promise<BridgeServiceSnapshot | null> | null = null
     /** 业务可操作条件不依赖内部 loading。 */
-    const ready = computed(() => status.value?.runtimeStatus === 'running' && status.value.healthy && status.value.insideWindow)
+    const ready = computed(() => status.value?.runtimeStatus === 'running' && status.value.insideWindow)
     /** 状态圆点颜色与准确运行状态文案。 */
     const statusIndicator = computed(() => {
         /** 服务端最近确认的实际运行状态。 */
         const runtime = status.value?.runtimeStatus
+        /** 进程状态之外的飞书收发检查结果。 */
+        const messaging = status.value?.messagingStatus ?? 'unknown'
+        if (messaging === 'conflict') return { colorClass: 'bg-destructive', labelKey: 'bridge.messaging.conflict' }
+        if (messaging === 'ownership_unknown') return { colorClass: 'bg-warning', labelKey: 'bridge.messaging.ownership_unknown' }
+        if (runtime === 'running') {
+            /** 飞书收发状态的国际化文案键。 */
+            const labelKey = `bridge.messaging.${messaging}`
+            if (messaging === 'failed' || messaging === 'send_failed') return { colorClass: 'bg-destructive', labelKey }
+            if (messaging === 'verified' && ready.value && status.value?.healthy) return { colorClass: 'bg-success', labelKey }
+            return { colorClass: 'bg-warning', labelKey }
+        }
         /** 保留全部运行状态的准确文案。 */
         const labelKey = runtime ? `bridge.runtime.${runtime}` : 'bridge.runtime.unknown'
         if (runtime === 'failed') return { colorClass: 'bg-destructive', labelKey }
-        if (runtime === 'starting' || runtime === 'stopping' || runtime === 'updating' || (runtime === 'running' && !ready.value)) return { colorClass: 'bg-warning', labelKey }
-        if (ready.value) return { colorClass: 'bg-success', labelKey }
+        if (runtime === 'starting' || runtime === 'stopping' || runtime === 'updating') return { colorClass: 'bg-warning', labelKey }
         return { colorClass: 'bg-muted-foreground', labelKey }
     })
 

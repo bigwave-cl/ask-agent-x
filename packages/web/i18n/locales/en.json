@@ -901,7 +901,7 @@
     "projectRegistry": "Project registry",
     "groupRegistry": "Group registry",
     "save": "Save configuration",
-    "saveRestartConfirm": "Saving will restart the service and apply this configuration. Continue?",
+    "saveRestartConfirm": "If the bridge is enabled, saving reapplies its configuration. Switching Feishu apps restores the previous receiver if Relay took it over, then lets Relay take over the new app.",
     "saveRestartTitle": "Apply bridge configuration?",
     "saved": "Configuration saved",
     "actionApplied": "Service action applied",
@@ -969,6 +969,26 @@
       "scheduled_off": "Outside work hours",
       "failed": "Failed",
       "unknown": "Unknown"
+    },
+    "messaging": {
+      "unknown": "Feishu status unknown",
+      "connecting": "Connecting to Feishu",
+      "reconnecting": "Reconnecting to Feishu",
+      "unverified": "Connected · Waiting to verify messaging",
+      "verified": "Feishu messaging verified",
+      "send_failed": "Feishu message failed to send",
+      "failed": "Feishu connection failed",
+      "conflict": "Feishu receiver conflict",
+      "ownership_unknown": "Feishu receiver check unavailable",
+      "lastReceivedAt": "Last message received",
+      "lastSentAt": "Last message sent",
+      "noActivity": "None on this connection"
+    },
+    "serviceConfirmation": {
+      "start": "AskX Relay will become the only receiver for the configured Feishu app. If local OpenClaw is receiving messages for the same app, Relay will pause that account's receiver.",
+      "stop": "AskX Relay will stop receiving Feishu messages and restore any local OpenClaw account it paused when taking over.",
+      "restart": "This briefly interrupts the Feishu connection and reestablishes AskX Relay as the sole receiver for the configured Feishu app.",
+      "update": "This reapplies the saved service configuration. If the service is enabled, AskX Relay will reestablish itself as the sole receiver for the configured Feishu app."
     },
     "savedApplyFailed": "Configuration saved, but runtime application failed. Check the service status.",
     "draftConflict": "Server configuration changed. Your draft is preserved. Reopen the panel or discard the draft to reload.",

@@ -901,7 +901,7 @@
     "projectRegistry": "项目 Registry",
     "groupRegistry": "群 Registry",
     "save": "保存配置",
-    "saveRestartConfirm": "保存配置将会重启服务并应用配置，是否继续？",
+    "saveRestartConfirm": "如果桥接服务已启用，保存配置后会重新应用。切换飞书应用时会归还原应用此前接管的接收权，并接管新应用的消息接收。",
     "saveRestartTitle": "确认应用桥接配置？",
     "saved": "配置已保存",
     "actionApplied": "服务操作已应用",
@@ -969,6 +969,26 @@
       "scheduled_off": "工作时间外",
       "failed": "运行异常",
       "unknown": "未知"
+    },
+    "messaging": {
+      "unknown": "飞书状态未知",
+      "connecting": "正在连接飞书",
+      "reconnecting": "正在重连飞书",
+      "unverified": "飞书已连接，等待验证收发",
+      "verified": "飞书消息收发已验证",
+      "send_failed": "飞书消息发送失败",
+      "failed": "飞书连接失败",
+      "conflict": "飞书消息接收端冲突",
+      "ownership_unknown": "暂时无法检查飞书接收端",
+      "lastReceivedAt": "最近成功接收消息",
+      "lastSentAt": "最近成功发送消息",
+      "noActivity": "本次连接暂无记录"
+    },
+    "serviceConfirmation": {
+      "start": "AskX Relay 将独占接收所配置的飞书应用的消息。如果本机 OpenClaw 正在接收同一应用的消息，Relay 会暂时停用对应账号的接收。",
+      "stop": "AskX Relay 将停止接收飞书消息，并恢复此前因接管而暂停的本机 OpenClaw 账号。",
+      "restart": "重启将短暂中断 AskX Relay 的飞书连接，并重新确保由 Relay 独占接收所配置的飞书应用的消息。",
+      "update": "更新会重新应用已保存的服务配置。服务已启用时，AskX Relay 将重新确保独占接收所配置的飞书应用的消息。"
     },
     "savedApplyFailed": "配置已保存，但运行时应用失败，请检查服务状态。",
     "draftConflict": "服务端配置已变更。当前草稿已保留，请关闭并重新打开，或丢弃草稿后重新加载。",

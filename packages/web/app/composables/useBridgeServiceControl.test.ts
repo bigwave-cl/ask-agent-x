@@ -3,7 +3,18 @@ import { createBridgeServiceControl, type BridgeServiceSnapshot } from './useBri
 
 /** 创建满足运行准入条件的服务快照，可覆盖单个条件。 */
 function snapshot(patch: Partial<BridgeServiceSnapshot> = {}): BridgeServiceSnapshot {
-    return { runtimeStatus: 'running', desiredState: 'enabled', healthy: true, insideWindow: true, nextTransitionAt: null, lastError: null, ...patch }
+    return {
+        runtimeStatus: 'running',
+        desiredState: 'enabled',
+        healthy: true,
+        messagingStatus: 'verified',
+        lastReceivedAt: '2026-12-01T02:45:16Z',
+        lastSentAt: '2026-12-01T02:45:17Z',
+        insideWindow: true,
+        nextTransitionAt: null,
+        lastError: null,
+        ...patch,
+    }
 }
 
 /** 可主动控制响应先后顺序的状态请求。 */
@@ -22,7 +33,6 @@ describe('createBridgeServiceControl', () => {
         { runtimeStatus: 'stopped' as const },
         { runtimeStatus: 'failed' as const },
         { runtimeStatus: 'scheduled_off' as const },
-        { healthy: false },
         { insideWindow: false },
     ])('受阻状态 %j 打开服务设置且不放行业务操作', async patch => {
         /** 当前测试独占的服务状态 owner。 */
@@ -43,6 +53,32 @@ describe('createBridgeServiceControl', () => {
         expect(control.ready.value).toBe(true)
         expect(control.settingsOpen.value).toBe(false)
         expect(control.settingsTab.value).toBe('feishu')
+        control.dispose()
+    })
+
+    it.each([
+        ['unknown', 'bg-warning'],
+        ['connecting', 'bg-warning'],
+        ['reconnecting', 'bg-warning'],
+        ['unverified', 'bg-warning'],
+        ['verified', 'bg-success'],
+        ['send_failed', 'bg-destructive'],
+        ['failed', 'bg-destructive'],
+        ['conflict', 'bg-destructive'],
+        ['ownership_unknown', 'bg-warning'],
+    ] as const)('飞书状态 %s 更新圆点，但本地业务仍可操作', async (messagingStatus, colorClass) => {
+        /** 正在运行的进程可用于本地操作，只有已验证的飞书连接显示绿点。 */
+        const control = createBridgeServiceControl(vi.fn(async () => snapshot({ messagingStatus, healthy: messagingStatus === 'verified' })))
+        expect(await control.requireRunning()).toBe(true)
+        expect(control.statusIndicator.value).toEqual({ labelKey: `bridge.messaging.${messagingStatus}`, colorClass })
+        control.dispose()
+    })
+
+    it.each(['conflict', 'ownership_unknown'] as const)('启动失败时优先展示接收端状态 %s', async messagingStatus => {
+        /** 后端检测到接收端占用或无法判断所有权时，保留具体状态。 */
+        const control = createBridgeServiceControl(vi.fn(async () => snapshot({ runtimeStatus: 'failed', messagingStatus, healthy: false })))
+        expect(await control.requireRunning()).toBe(false)
+        expect(control.statusIndicator.value.labelKey).toBe(`bridge.messaging.${messagingStatus}`)
         control.dispose()
     })
 
