@@ -1,15 +1,25 @@
-import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { Command } from 'commander'
 import { bridgeConfigSchema, defaultBridgeConfig, ModuleRegistry, type AskXConfig, type AskXLocale, type SettingsPatch, SettingsStore } from '@askx/core'
 import { createFeishuBridgeModule } from '@askx/module-feishu-bridge'
-import { BridgeServiceManager } from '@askx/module-feishu-bridge/service-manager'
+import { BridgeServiceManager, type BridgeServiceStatus } from '@askx/module-feishu-bridge/service-manager'
+
+/** 简体中文和英文的飞书收发状态。 */
+const messagingLabels = {
+  unknown: ['状态未知', 'Status unknown'],
+  connecting: ['正在连接', 'Connecting'],
+  reconnecting: ['正在重连', 'Reconnecting'],
+  unverified: ['已连接，等待验证收发', 'Connected, messaging not yet verified'],
+  verified: ['消息收发已验证', 'Messaging verified'],
+  send_failed: ['消息发送失败', 'Message failed to send'],
+  failed: ['连接失败', 'Connection failed'],
+  conflict: ['消息接收端冲突', 'Receiver conflict'],
+  ownership_unknown: ['暂时无法检查接收端', 'Receiver check unavailable'],
+} satisfies Record<BridgeServiceStatus['messagingStatus'], [string, string]>
 
 /** 注册 bridge 独立模块的 CLI 命令树。 */
 export function registerBridgeCommands(program: Command, settingsStore: SettingsStore, locale: AskXLocale): ModuleRegistry {
-  const manager = new BridgeServiceManager({ read: () => settingsStore.read() }, undefined, resolveBridgeRuntimeEntry())
+  const manager = new BridgeServiceManager({ read: () => settingsStore.read() })
   const moduleRegistry = new ModuleRegistry()
   const bridgeModule = createFeishuBridgeModule(manager)
   moduleRegistry.register(bridgeModule)
@@ -23,14 +33,25 @@ export function registerBridgeCommands(program: Command, settingsStore: Settings
   }
 
   const service = bridge.command('service').description(locale === 'zh-CN' ? '控制桥接服务生命周期' : 'Control bridge service lifecycle')
-  service.command('status').option('--json').action(async ({ json }: { json?: boolean }) => output(await manager.status(), Boolean(json)))
+  /** 输出同一份后端状态，按需附上终端可读文案。 */
+  const outputStatus = async (json: boolean | undefined): Promise<void> => {
+    /** 本次读取的进程和收发快照。 */
+    const status = await manager.status()
+    if (json) return output(status, true)
+    /** 双语文案对应的索引。 */
+    const language = locale === 'zh-CN' ? 0 : 1
+    /** 现有进程状态摘要。 */
+    const runtime = `${language === 0 ? '桥接状态' : 'Bridge status'}: ${status.runtimeStatus}${status.lastError ? ` · ${status.lastError}` : ''}`
+    console.log(`${runtime}\n${language === 0 ? '飞书收发' : 'Feishu messaging'}: ${messagingLabels[status.messagingStatus][language]}`)
+  }
+  service.command('status').option('--json').action(({ json }: { json?: boolean }) => outputStatus(json))
   for (const action of ['start', 'stop', 'restart', 'update'] as const) {
     service.command(action).option('--json').option('--yes').action(async ({ json, yes }: { json?: boolean; yes?: boolean }) => {
       requireConfirmation(yes)
       const current = await settingsStore.read()
       const plan = await bridgeModule.plan(action, { expectedRevision: current.revision })
       await bridgeModule.apply(plan, { planHash: plan.hash, confirmedAt: new Date().toISOString() })
-      output(await manager.status(), Boolean(json))
+      await outputStatus(json)
     })
   }
   service.command('logs').option('--json').option('--tail <lines>').action(async ({ json, tail }: { json?: boolean; tail?: string }) => {
@@ -92,28 +113,6 @@ export function registerBridgeCommands(program: Command, settingsStore: Settings
   return moduleRegistry
 }
 
-/**
- * 解析 CLI 能实际启动的桥接 runtime 入口。
- *
- * 发布版会把 runtime 复制到 CLI 自身的 dist 目录；源码仓库运行时保留
- * 模块 dist 作为回退，避免服务管理器根据被打包后的 import.meta.url 推导出错误路径。
- */
-function resolveBridgeRuntimeEntry(): string {
-  const cliDirectory = dirname(fileURLToPath(import.meta.url))
-  const candidates = [
-    resolve(cliDirectory, '../../modules/feishu-bridge/dist/runtime-entry.js'),
-    resolve(process.cwd(), 'packages/modules/feishu-bridge/dist/runtime-entry.js'),
-    join(cliDirectory, 'bridge-runtime', 'runtime-entry.js'),
-  ]
-  const found = candidates.find(path => {
-    // 这里是同步的启动前探测，避免把无效路径交给异步子进程。
-    return existsSync(path)
-  })
-  // CLI 的其他命令不应因为 bridge 资源尚未构建而无法显示帮助或执行只读操作；
-  // 由 service manager 在真正启动时报告缺失的 runtime。
-  return found ?? candidates[0]!
-}
-
 /** 将旧 bundle 的 config.json 归一化为 Core bridge 配置补丁。 */
 function legacyBridgePatch(imported: Partial<AskXConfig> & Record<string, unknown>): SettingsPatch['bridge'] {
   const defaults = defaultBridgeConfig()
@@ -137,7 +136,6 @@ function legacyBridgePatch(imported: Partial<AskXConfig> & Record<string, unknow
 function renderHuman(value: unknown, locale: AskXLocale): string {
   if (typeof value !== 'object' || value === null) return String(value)
   const record = value as Record<string, unknown>
-  if ('runtimeStatus' in record) return `${locale === 'zh-CN' ? '桥接状态' : 'Bridge status'}: ${String(record.runtimeStatus)}${record.lastError ? ` · ${String(record.lastError)}` : ''}`
   if ('workTime' in record) return `${locale === 'zh-CN' ? '工作时间' : 'Work time'}: ${JSON.stringify(record.workTime)}`
   if ('bridge' in record) return `${locale === 'zh-CN' ? '配置版本' : 'Config revision'}: ${String(record.revision)}`
   if ('lines' in record) return (record.lines as string[]).join('\n')
