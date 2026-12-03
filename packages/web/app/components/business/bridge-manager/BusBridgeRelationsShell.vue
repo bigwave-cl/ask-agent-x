@@ -18,8 +18,6 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ afterClose: [] }>()
 /** 弹窗开关。页面模式下由父组件控制渲染，不使用该状态。 */
 const open = defineModel<boolean>('open', { default: false })
-/** 管理页品牌入口使用的路由和文案。 */
-const localePath = useLocalePath()
 /** 管理导航文案。 */
 const { t } = useI18n()
 </script>
@@ -29,24 +27,20 @@ const { t } = useI18n()
         v-if="props.page"
         class="h-full"
     >
-        <header class="mx-auto w-full max-w-7xl shrink-0 px-4 pt-6 pb-4 sm:px-6 sm:pt-8 sm:pb-5 lg:px-8">
-            <div class="flex flex-wrap items-center gap-3">
-                <NuxtLink
-                    :to="localePath('/bridge')"
-                    class="inline-flex h-9 items-center gap-1.5 rounded-lg px-2 text-sm text-muted-foreground outline-none transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                    :aria-label="t('bridge.sessionsNav')"
-                >
-                    <Icon
-                        name="askx-navigation:arrow-left"
-                        class="size-4"
-                    />
-                    {{ t('bridge.sessionsNav') }}
-                </NuxtLink>
-                <h1 class="text-sm font-medium text-foreground">
-                    {{ pageEyebrow || title }}
-                </h1>
-            </div>
-        </header>
+        <CsWorkspaceContent
+            as="header"
+            class="shrink-0 pt-6 sm:pt-8 sm:pb-1"
+        >
+            <h1 class="sr-only">
+                {{ pageEyebrow || title }}
+            </h1>
+            <CsWorkspacePageNav
+                back-path="/bridge"
+                :back-label="t('bridge.sessionsNav')"
+                icon="askx-objects:project-management"
+                :label="pageEyebrow || title"
+            />
+        </CsWorkspaceContent>
         <slot />
         <footer
             v-if="$slots.footer"
