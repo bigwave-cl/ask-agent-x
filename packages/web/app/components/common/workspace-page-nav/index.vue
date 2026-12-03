@@ -7,6 +7,10 @@ defineOptions({ name: 'WorkspacePageNav' })
 
 /** 工作台页面顶部导览属性。 */
 interface WorkspacePageNavProps {
+    /** 返回入口的目标路径，默认返回工作台首页。 */
+    backPath?: string
+    /** 返回入口文案，默认使用工作台首页文案。 */
+    backLabel?: string
     /** 当前页面标识图标。 */
     icon: AskxIconName
     /** 当前页面标识文案。 */
@@ -14,7 +18,9 @@ interface WorkspacePageNavProps {
 }
 
 /** 工作台页面顶部导览属性。 */
-defineProps<WorkspacePageNavProps>()
+const props = withDefaults(defineProps<WorkspacePageNavProps>(), {
+    backPath: '/',
+})
 /** 本地化路径生成器。 */
 const localePath = useLocalePath()
 /** 工作台页面顶部导览文案。 */
@@ -28,14 +34,14 @@ const { t } = useI18n()
             variant="ghost"
             :size="40"
             shape="pill"
-            class="text-ds-text-secondary"
+            class="bg-white text-ds-text-secondary dark:text-ds-text-inverse dark:hover:text-ds-text-secondary dark:active:text-ds-text-secondary"
         >
-            <NuxtLink :to="localePath('/')">
+            <NuxtLink :to="localePath(props.backPath)">
                 <Icon
                     name="askx-navigation:arrow-left"
                     data-icon="inline-start"
                 />
-                {{ t('layout.backToHome') }}
+                {{ props.backLabel || t('layout.backToHome') }}
             </NuxtLink>
         </Button>
 
@@ -46,7 +52,7 @@ const { t } = useI18n()
 
         <Badge
             variant="secondary"
-            class="text-primary"
+            class="bg-transparent text-primary"
         >
             <Icon
                 :name="icon"
