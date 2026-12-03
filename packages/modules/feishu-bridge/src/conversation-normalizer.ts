@@ -3,6 +3,18 @@ import type { BridgeConversationItem, BridgeConversationItemKind, BridgeConversa
 /** 仅识别旧桥接生成的完整首行，普通方括号内容不参与清理。 */
 const legacyPrefix = /^\[本轮来源 \/ Turn source: Feishu group ([^;\r\n]+); message ([^;\r\n]+); sender ([^;\r\n]+); project ([^\r\n]*?)\. Reply only to this source\.\]\r?\n/u
 
+/** 文档输入的协议边界，序列化后的资料始终在单独一行。 */
+const documentStart = '[AskX uploaded document data]'
+/** 文档输入的结束标记。 */
+const documentEnd = '[/AskX uploaded document data]'
+
+/** 把文档正文或供 Agent 读取的本机文件路径序列化为独立的参考资料块。 */
+export function formatConversationDocument(name: string, document: string | { /** 服务端确认的本地附件路径。 */ path: string }): string {
+  /** 内容和路径共用资料边界，历史归一化时统一剥离。 */
+  const data = typeof document === 'string' ? { name, content: document } : { name, path: document.path }
+  return `${documentStart}\n${JSON.stringify(data)}\n${documentEnd}`
+}
+
 /** 读取协议对象，拒绝数组及空值。 */
 export function conversationRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -55,7 +67,8 @@ export function normalizeConversationItem(value: unknown, turnId: string | null 
   const rawContent = kind === 'reasoning' ? publicText(item.summary) : publicText(item.text ?? item.content ?? item.aggregatedOutput ?? item.explanation)
   const legacy = role === 'user' ? rawContent.match(legacyPrefix) : null
   const source: BridgeConversationSource | undefined = legacy ? { channel: 'feishu', chatId: legacy[1]!, messageId: legacy[2]!, senderId: legacy[3]!, projectPath: legacy[4]! } : undefined
-  const content = (role === 'user' ? normalizeLegacyContent(rawContent) : rawContent).slice(0, 262144)
+  const content = (role === 'user' ? normalizeLegacyContent(rawContent)
+    .replace(/(?:^|\r?\n)\[AskX uploaded document data\]\r?\n\{"name":[^\r\n]*\}\r?\n\[\/AskX uploaded document data\](?=\r?\n|$)/gu, '') : rawContent).slice(0, 262144)
   /** 空用户图片消息保留身份，助手的 item/started 也允许正文暂时为空。 */
   const createdAt = conversationTimestamp(item.startedAtMs, 'milliseconds') ?? conversationTimestamp(item.createdAt, 'seconds')
   /** 原生 item 完成时间独立于轮次终态。 */

@@ -19,7 +19,7 @@ import { useBridgeServiceControl } from '@/composables/useBridgeServiceControl'
 import { useBridgeCatalog, type BridgeCatalogProjectView, type BridgeCatalogThreadView } from '@/composables/useBridgeCatalog'
 
 /** 服务状态与准入控制。 */
-const { statusIndicator, requireRunning, openSettings } = useBridgeServiceControl()
+const { statusIndicator, requireRunning } = useBridgeServiceControl()
 /** 国际化文案。 */
 const { t } = useI18n()
 /** 群项目设置统一动态入口。 */
@@ -445,7 +445,6 @@ onUnmounted(() => { active = false; navigationGeneration++ })
                 :title="selectedThread?.title || t('bridge.newSession')"
                 :read-only="readOnly"
                 :rename="renameConversation"
-                @settings="openSettings"
             >
                 <template
                     v-if="!selectedThreadId"

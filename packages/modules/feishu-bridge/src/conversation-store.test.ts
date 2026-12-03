@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { expect, test, vi } from 'vitest'
 import { BridgeConversationStore } from './conversation-store.js'
-import { normalizeConversationItem, normalizeLegacyContent } from './conversation-normalizer.js'
+import { formatConversationDocument, normalizeConversationItem, normalizeLegacyContent } from './conversation-normalizer.js'
 
 test('separate store readers recover accumulated text and protect terminal state', () => {
   const home = mkdtempSync(join(tmpdir(), 'askx-events-'))
@@ -25,6 +25,43 @@ test('separate store readers recover accumulated text and protect terminal state
 test('reasoning normalization excludes hidden content and strips legacy source once', () => {
   expect(normalizeConversationItem({ id: 'r', type: 'reasoning', content: 'hidden', summary: ['public'] })?.content).toBe('public')
   expect(normalizeLegacyContent('[本轮来源 / Turn source: Feishu group a; message m; sender b; project /tmp. Reply only to this source.]\nhello')).toBe('hello')
+})
+
+test('attachment-only messages retain filenames during replay and legacy history merge', () => {
+  /** 隔离附件事件与来源记录。 */
+  const home = mkdtempSync(join(tmpdir(), 'askx-attachment-events-'))
+  try {
+    /** 写入一轮附件独发。 */
+    const store = new BridgeConversationStore(home)
+    /** 未收到原生消息时也显示附件。 */
+    const run = store.begin('thread', { channel: 'web' }, 'client', '', ['notes.txt', 'screen.png'])
+    expect(store.read('thread').messages).toMatchObject([{ id: 'client-client', content: '', attachmentNames: ['notes.txt', 'screen.png'] }])
+    run.ingest('turn/started', { turn: { id: 'turn' } })
+    /** 原生历史包含资料全文与本地图片路径。 */
+    const content = [
+      { type: 'text', text: formatConversationDocument('notes.txt', 'private body\nprivate second line') },
+      { type: 'localImage', path: '/private/screen.png' },
+    ]
+    run.ingest('item/completed', { turnId: 'turn', item: { id: 'live-user', type: 'userMessage', content } })
+    run.flush()
+    expect(store.read('thread').messages).toMatchObject([{ id: 'live-user', clientMessageId: 'client', content: '', attachmentNames: ['notes.txt', 'screen.png'] }])
+    expect(JSON.stringify(store.events('thread'))).not.toMatch(/private body|\/private\/screen/)
+    /** 旧版历史会生成不同的原生标识，并且没有客户端身份。 */
+    const legacy = normalizeConversationItem({ id: 'legacy-user', type: 'userMessage', content }, 'turn')!
+    expect(legacy.content).toBe('')
+    expect(store.mergeHistory('thread', [legacy]).messages).toMatchObject([{ id: 'live-user', clientMessageId: 'client', content: '', attachmentNames: ['notes.txt', 'screen.png'] }])
+    run.ingest('turn/completed', { turn: { id: 'turn', status: 'completed' } })
+    rmSync(join(home, 'askx-relay', 'conversations', store.namespace, 'events'), { recursive: true, force: true })
+    /** 事件分区清理后，分页仍可从来源记录恢复附件。 */
+    const reader = new BridgeConversationStore(home)
+    expect(reader.mergeHistory('thread', [legacy], false).messages).toMatchObject([{ id: 'live-user', clientMessageId: 'client', content: '', attachmentNames: ['notes.txt', 'screen.png'] }])
+  } finally { rmSync(home, { recursive: true, force: true }) }
+})
+
+test('normalized user content excludes serialized document blocks and retains the prompt', () => {
+  /** 同时覆盖结构化输入与旧版拼接文本。 */
+  const content = ['Read these', formatConversationDocument('first.txt', 'private one'), formatConversationDocument('clip.mp4', { path: '/private/clip.mp4' })]
+  expect(normalizeConversationItem({ id: 'user', type: 'userMessage', content: content.join('\n') })?.content).toBe('Read these')
 })
 
 test('the answer and turn retain separate completion times through replay and history pruning', () => {

@@ -1033,6 +1033,20 @@
       "userMessage": "User message",
       "agentMessage": "Agent message",
       "imageMessage": "Image message",
+      "attachments": {
+        "choose": "Attach files",
+        "remove": "Remove {name}",
+        "drop": "Drop files to attach",
+        "list": "Attachments",
+        "type": "{name} has an unsupported file type",
+        "size": "{name} is empty or too large. The limit per file is {imageMiB} MiB for images, {audioMiB} MiB for audio, {videoMiB} MiB for video, and {fileMiB} MiB for other files.",
+        "count": "You can attach up to {count} files.",
+        "categoryCount": "You have reached the attachment limit for files like {name}.",
+        "duration": "{name} exceeds the duration limit.",
+        "fps": "The average video frame rate of {name} exceeds the limit.",
+        "metadata": "Could not read the required media information for {name}.",
+        "failed": "Could not upload {name}. Try sending again."
+      },
       "reasoning": "Analysis",
       "turnElapsed": "Elapsed {elapsed}",
       "elapsedSeconds": "{seconds}s",
@@ -1056,7 +1070,6 @@
       "connecting": "Connecting",
       "reconnecting": "Reconnecting",
       "streamError": "The message stream is unavailable. Please retry shortly.",
-      "serviceSettings": "Service settings",
       "stop": "Stop generating"
     },
     "refreshingGroups": "Refreshing…",

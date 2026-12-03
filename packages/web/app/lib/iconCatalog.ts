@@ -36,6 +36,7 @@ export const askxIconCatalog = [
     { name: 'askx-actions:crop', category: 'actions' },
     { name: 'askx-actions:download', category: 'actions' },
     { name: 'askx-actions:upload', category: 'actions' },
+    { name: 'askx-actions:paperclip', category: 'actions' },
     { name: 'askx-actions:send', category: 'actions' },
     { name: 'askx-actions:more', category: 'actions' },
     { name: 'askx-actions:search', category: 'actions' },

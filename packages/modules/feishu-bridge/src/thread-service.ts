@@ -1,5 +1,5 @@
-import type { BridgeConversationItem, BridgeConversationTurn } from './conversation-contract.js'
-import { normalizeConversationItem, normalizeLegacyContent } from './conversation-normalizer.js'
+import type { BridgeConversationItem, BridgeConversationTurn, BridgeTurnAttachment } from './conversation-contract.js'
+import { formatConversationDocument, normalizeConversationItem, normalizeLegacyContent } from './conversation-normalizer.js'
 import { bridgeThreadSourceKinds, isBridgeThreadSource } from '../runtime/codex_identity.mjs'
 import { normalizeProjectPath } from './project-service.js'
 /** Codex App Server 请求能力。 */
@@ -244,14 +244,24 @@ export class BridgeThreadService {
   }
 
   /** 向 thread 发送一轮消息。 */
-  async startTurn(threadId: string, textValue: string, clientMessageId?: string, beforeStart?: (metadata: Record<string, unknown>) => Promise<void>): Promise<{ turnId: string | null }> {
+  async startTurn(threadId: string, textValue: string, clientMessageId?: string, beforeStart?: (metadata: Record<string, unknown>) => Promise<void>, attachments: readonly BridgeTurnAttachment[] = []): Promise<{ turnId: string | null }> {
     if (!threadId) throw new Error('Thread ID is required')
-    if (!textValue.trim()) throw new Error('Message is required')
+    if (!textValue.trim() && !attachments.length) throw new Error('Message is required')
     await this.resumeThread(threadId)
     await this.beforeWrite?.()
     await beforeStart?.(this.executionMetadata)
     await this.beforeWrite?.()
-    const result = await this.client.request('turn/start', { threadId, clientUserMessageId: clientMessageId, summary: 'concise', input: [{ type: 'text', text: textValue }] })
+    /** 保持用户正文独立，支持的图片使用原生输入，资料块只携带小文本或本机路径。 */
+    const input = [
+      ...(textValue.trim() ? [{ type: 'text', text: textValue }] : []),
+      ...attachments.map(attachment => {
+        if (attachment.kind === 'image') return { type: 'localImage', path: attachment.path }
+        /** 较大文本、音视频和其他文件通过路径交给 Agent 按需读取。 */
+        const document = attachment.kind === 'text' ? attachment.text : { path: attachment.path }
+        return { type: 'text', text: formatConversationDocument(attachment.name, document) }
+      }),
+    ]
+    const result = await this.client.request('turn/start', { threadId, clientUserMessageId: clientMessageId, summary: 'concise', input })
     const body = payload(result)
     return { turnId: text(record(body.turn).id ?? body.turnId) || null }
   }

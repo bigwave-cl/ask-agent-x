@@ -1,9 +1,21 @@
 import { computed, inject, onScopeDispose, provide, ref, watch } from 'vue'
+import { bridgeAttachmentLimits, getBridgeAttachmentKind } from '@askx/module-feishu-bridge/conversation-contract'
 import type { BridgeConversationEvent, BridgeConversationSnapshot } from '@askx/module-feishu-bridge/conversation-contract'
 import type { BridgeConversationState } from './bridgeConversationState'
 import { useHistoryHub } from './hubs/useHistoryHub'
-import type { BridgeAgentCore, BridgeAgentOptions } from './types'
+import type { BridgeAgentContext, BridgeAgentCore, BridgeAgentOptions } from './types'
 import { bridgeAgentCoreKey } from './types'
+import { useUploadFile } from '../../../../../composables/useUploadFile'
+import type { UploadFileConfig, UploadFileRejectionReason } from '../../../../../composables/useUploadFile'
+
+/** 会话输入框的附件规则，沿用 Bridge 上传接口的数量和大小上限。 */
+const bridgeUploadConfig = {
+    maxFiles: bridgeAttachmentLimits.count,
+    limitsByKind: bridgeAttachmentLimits.byKind,
+} satisfies UploadFileConfig
+
+/** 已转换为界面语言的附件传输错误。 */
+class AttachmentUploadError extends Error {}
 
 /** 负责历史、实时订阅与提交生命周期；组件只消费公开状态。 */
 export function useAgentCore(options: BridgeAgentOptions): BridgeAgentCore {
@@ -14,6 +26,51 @@ export function useAgentCore(options: BridgeAgentOptions): BridgeAgentCore {
     const historyHub = useHistoryHub({ navigation: options, showError })
     /** 当前输入草稿。 */
     const draft = ref('')
+    /** 所有附件反馈共用实际上传限制，避免提示与准入规则不同步。 */
+    function attachmentErrorMessage(reason: UploadFileRejectionReason | 'failed', name: string) {
+        /** 提示中的限额与会话上传规则一致。 */
+        const { maxFiles: count, limitsByKind: byKind } = bridgeUploadConfig
+        return t(`bridge.conversation.attachments.${reason}`, {
+            name, count,
+            imageMiB: byKind.image.maxBytes / 1024 ** 2,
+            audioMiB: byKind.audio.maxBytes / 1024 ** 2,
+            videoMiB: byKind.video.maxBytes / 1024 ** 2,
+            fileMiB: byKind.file.maxBytes / 1024 ** 2,
+        })
+    }
+    /** 一轮附件上传固定使用发送时核验的线程和项目。 */
+    const uploads = useUploadFile<BridgeAgentContext & { threadId: string }, { id: string, name: string }>({
+        config: bridgeUploadConfig,
+        classify: file => getBridgeAttachmentKind(file.name),
+        compression: { quality: 0.85, maxDimension: 2048, threshold: 512 * 1024 },
+        async upload(file, { threadId, chatId, projectPath }, signal) {
+            try {
+                return await $fetch<{ id: string, name: string }>(`/api/bridge/threads/${encodeURIComponent(threadId)}/attachments`, {
+                    method: 'POST', query: { chatId, projectPath },
+                    headers: { 'X-Upload-Name': encodeURIComponent(file.name), 'Content-Type': 'application/octet-stream' },
+                    body: file, signal, retry: 0,
+                })
+            }
+            catch (error) {
+                signal?.throwIfAborted()
+                /** 将接口错误转换为带文件名的本地化提示。 */
+                const code = (error as { data?: { data?: { code?: string } } })?.data?.data?.code
+                /** 通过同一个发送错误入口反馈，不影响草稿重试。 */
+                const reason = code === 'attachment_too_large' ? 'size' : code === 'unsupported_attachment' ? 'type' : 'failed'
+                throw new AttachmentUploadError(attachmentErrorMessage(reason, file.name))
+            }
+        },
+    })
+    /** 将文件加入当前草稿，显示本地化校验结果。 */
+    async function addFiles(files: File[]) {
+        if (!options.canCompose.value) return
+        /** 反馈归属与触发文件选择的会话保持一致。 */
+        const current = generation
+        /** 文件只有通过 Hook 的准入检查才进入草稿。 */
+        const rejected = await uploads.addFiles(files)
+        if (disposed || current !== generation || !options.canCompose.value) return
+        for (const { file, reason } of rejected) toast.error(attachmentErrorMessage(reason, file.name))
+    }
     /** 请求提交与执行状态分开。 */
     const submitting = ref(false)
     /** 当前传输连接状态。 */
@@ -22,6 +79,8 @@ export function useAgentCore(options: BridgeAgentOptions): BridgeAgentCore {
     const turn = historyHub.history.turn
     /** 是否处于执行中。 */
     const running = computed(() => turn.value?.status === 'inProgress')
+    /** 只有同一可写上下文内有草稿内容时才允许开始发送。 */
+    const canSend = computed(() => Boolean(draft.value.trim() || uploads.entries.value.length) && options.canCompose.value && !submitting.value && !running.value)
     /** 当前执行是否支持中断。 */
     const canStop = computed(() => Boolean(running.value && turn.value?.canInterrupt))
     /** 导航生命周期与发送请求各自编号，避免新建线程互相取消。 */
@@ -84,6 +143,7 @@ export function useAgentCore(options: BridgeAgentOptions): BridgeAgentCore {
         generation++
         historyHub.reset()
         if (!adopting) {
+            uploads.clear()
             if (!preserveDraft) draft.value = ''
             submission++
             submitting.value = false
@@ -93,7 +153,11 @@ export function useAgentCore(options: BridgeAgentOptions): BridgeAgentCore {
     }, { immediate: true, flush: 'sync' })
     /** 提交一次消息；HTTP 接受后保留服务端执行状态。 */
     async function send() {
-        if (submitting.value || running.value || !draft.value.trim() || !options.canCompose.value) return
+        if (!canSend.value) return
+        /** 已提交的文件集合不包括等待期间新加入的附件。 */
+        const files = uploads.entries.value
+        /** 发送期间撤回任一已选附件时取消整次发送，后加入的附件保留在草稿。 */
+        const hasOriginalFiles = () => files.every(file => uploads.entries.value.includes(file))
         /** 固定本轮发送的群组与项目上下文。 */
         const context = { ...options.context.value }
         /** 原始输入只用于提交时消费匹配的草稿，不覆盖等待期间的编辑。 */
@@ -115,6 +179,7 @@ export function useAgentCore(options: BridgeAgentOptions): BridgeAgentCore {
         let owner: BridgeConversationState = historyHub.captureOwner()
         try {
             if (!await options.requireRunning() || !options.canCompose.value || disposed || beforeCreate !== generation || !historyHub.isCurrent(owner)) return
+            if (!hasOriginalFiles()) return
             if (!threadId) {
                 /** 服务端接受的新线程摘要。 */
                 const created = await $fetch<{ id: string, title: string }>('/api/bridge/threads', { method: 'POST', body: context, retry: 0 })
@@ -124,17 +189,22 @@ export function useAgentCore(options: BridgeAgentOptions): BridgeAgentCore {
                 try { options.onCreated(created) }
                 finally { adopting = false }
             }
+            if (!options.canCompose.value || !hasOriginalFiles()) return
+            owner = historyHub.captureOwner()
+            /** 上传完成后再次核对生命周期，避免跨会话发送。 */
+            const uploaded = files.length ? await uploads.uploadFiles(files, { threadId, ...context }) : []
+            if (disposed || request !== submission || !historyHub.isCurrent(owner) || !options.canCompose.value || !hasOriginalFiles()) return
             /** 到消息实际提交时才消费原草稿；预检或建线程期间可安全改选上下文。 */
             if (draft.value === draftSnapshot) {
                 draft.value = ''
                 consumedDraft = true
             }
-            owner = historyHub.captureOwner()
-            historyHub.addPending(owner, { id: `client-${clientMessageId}`, clientMessageId, turnId: null, role: 'user', kind: 'message', content, status: 'inProgress', createdAt: new Date().toISOString(), source: { channel: 'web', senderName: 'Web', ...context } })
+            historyHub.addPending(owner, { id: `client-${clientMessageId}`, clientMessageId, turnId: null, role: 'user', kind: 'message', content, ...(uploaded.length ? { attachmentNames: uploaded.map(file => file.name) } : {}), status: 'inProgress', createdAt: new Date().toISOString(), source: { channel: 'web', senderName: 'Web', ...context } })
             /** 保留 HTTP 等待期间到达的实时更新。 */
             const checkpoint = owner.checkpoint()
             /** 执行请求接受后的标准快照。 */
-            const accepted = await $fetch<BridgeConversationSnapshot>(`/api/bridge/threads/${encodeURIComponent(threadId)}/turn`, { method: 'POST', body: { ...context, prompt: content, clientMessageId }, retry: 0 })
+            const accepted = await $fetch<BridgeConversationSnapshot>(`/api/bridge/threads/${encodeURIComponent(threadId)}/turn`, { method: 'POST', body: { ...context, prompt: content, clientMessageId, ...(uploaded.length ? { attachmentIds: uploaded.map(file => file.id) } : {}) }, retry: 0 })
+            if (request === submission && !disposed) files.forEach(file => uploads.remove(file.id))
             historyHub.mergeAccepted(owner, accepted, checkpoint)
             invalidateCatalog()
         }
@@ -142,7 +212,9 @@ export function useAgentCore(options: BridgeAgentOptions): BridgeAgentCore {
             if (!disposed && request === submission && options.threadId.value === threadId && historyHub.isCurrent(owner)) {
                 historyHub.failPending(owner, clientMessageId)
                 if (consumedDraft && !draft.value) draft.value = content
-                showError(error)
+                if (error instanceof DOMException && error.name === 'AbortError') return
+                if (error instanceof AttachmentUploadError) toast.error(error.message)
+                else showError(error)
             }
         }
         finally { if (request === submission && !disposed) submitting.value = false }
@@ -163,7 +235,7 @@ export function useAgentCore(options: BridgeAgentOptions): BridgeAgentCore {
         catch (error) { if (!disposed && current === generation) showError(error) }
     }
     onScopeDispose(() => { disposed = true; generation++; submission++; source?.close(); historyHub.dispose(); if (catalogTimer) clearTimeout(catalogTimer) })
-    return { threadId: options.threadId, historyHub: historyHub.history, draft, submitting: computed(() => submitting.value), running, canStop, canCompose: options.canCompose, connection: computed(() => connection.value), send, interrupt }
+    return { threadId: options.threadId, historyHub: historyHub.history, draft, attachments: uploads.entries, acceptFiles: uploads.accept, addFiles, removeFile: uploads.remove, canSend, submitting: computed(() => submitting.value), running, canStop, canCompose: options.canCompose, connection: computed(() => connection.value), send, interrupt }
 }
 
 /** 提供当前页面唯一 Agent Core。 */

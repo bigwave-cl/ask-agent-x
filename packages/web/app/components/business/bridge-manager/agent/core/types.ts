@@ -1,5 +1,6 @@
 import type { InjectionKey, Ref } from 'vue'
 import type { BridgeConversationItem, BridgeConversationTurn } from '@askx/module-feishu-bridge/conversation-contract'
+import type { UploadFileEntry } from '../../../../../composables/useUploadFile'
 
 /** 群组与项目共同确定当前会话的导航上下文。 */
 export interface BridgeAgentContext {
@@ -53,6 +54,16 @@ export interface BridgeAgentCore {
     historyHub: BridgeAgentHistory
     /** 可继续编辑的输入草稿。 */
     draft: Ref<string>
+    /** 当前草稿的待发送附件。 */
+    attachments: Readonly<Ref<readonly UploadFileEntry[]>>
+    /** 随上传配置更新的文件选择器类型。 */
+    acceptFiles: Readonly<Ref<string>>
+    /** 校验并加入选择、粘贴或拖入的文件。 */
+    addFiles: (files: File[]) => Promise<void>
+    /** 从当前草稿移除一个附件。 */
+    removeFile: (id: string) => void
+    /** 文字或附件任一存在且上下文允许时可发送。 */
+    canSend: Readonly<Ref<boolean>>
     /** 请求是否正在提交，与执行中状态独立。 */
     submitting: Readonly<Ref<boolean>>
     /** 当前轮次是否仍在执行。 */

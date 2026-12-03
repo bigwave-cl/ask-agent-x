@@ -16,7 +16,10 @@ interface RunTiming {
   completedItems?: Record<string, string>
 }
 
-/** 持久化来源不随有界事件队列清理，且不重复存储聊天正文。 */
+/** 附件轮次中用户消息的展示快照。 */
+type AttachmentMessage = Pick<BridgeConversationItem, 'content'> & Required<Pick<BridgeConversationItem, 'attachmentNames'>>
+
+/** 持久化来源不随有界事件队列清理。 */
 interface SourceRecord {
   /** 消息所属轮次。 */
   turnId: string | null
@@ -28,6 +31,8 @@ interface SourceRecord {
   source: BridgeConversationSource
   /** 长期保留的执行和消息时间。 */
   timing?: RunTiming
+  /** 附件轮次只记录原始用户正文和文件名。 */
+  attachmentMessage?: AttachmentMessage
 }
 /** 一个执行分区的原子快照，始终只有创建它的进程写入。 */
 interface RunRecord {
@@ -111,9 +116,9 @@ export class BridgeConversationStore {
     mkdirSync(this.sourcesDirectory, { recursive: true, mode: 0o700 })
   }
   /** 创建执行分区；调用方须已持有既有跨进程会话锁。 */
-  begin(threadId: string, source: BridgeConversationSource, clientMessageId: string, content: string): BridgeConversationRun {
+  begin(threadId: string, source: BridgeConversationSource, clientMessageId: string, content: string, attachmentNames: readonly string[] = []): BridgeConversationRun {
     this.prune()
-    return new BridgeConversationRun(this, threadId, source, clientMessageId, content)
+    return new BridgeConversationRun(this, threadId, source, clientMessageId, content, attachmentNames)
   }
   /** 来源单独持久化，不受实时事件容量和保留期限影响。 */
   saveSource(threadId: string, runId: string, source: SourceRecord): void {
@@ -210,6 +215,10 @@ export class BridgeConversationStore {
     const messages = new Map<string, BridgeConversationItem>()
     /** 用户身份仅参与来源补全，轮次时间按原生轮次归属。 */
     const timingByTurn = new Map(sources.flatMap(source => source.turnId && source.timing ? [[source.turnId, source.timing] as const] : []))
+    /** 旧版历史缺少客户端标识时，按对应附件轮次恢复用户消息。 */
+    const attachmentsByTurn = new Map(sources.flatMap(source => source.turnId && source.attachmentMessage ? [[source.turnId, source] as const] : []))
+    /** 已合并到原生历史的附件消息身份。 */
+    const historyAttachmentIds = new Set<string>()
     /** 已写入新格式时间的轮次无需再从有界事件推断。 */
     for (const record of records) {
       if (!record.turn.id || timingByTurn.has(record.turn.id)) continue
@@ -217,7 +226,16 @@ export class BridgeConversationStore {
       if (timing) timingByTurn.set(record.turn.id, timing)
     }
     for (const item of history) {
-      const source = sources.find(source => source.itemIds.includes(item.id) || (item.clientMessageId && source.clientMessageId === item.clientMessageId))
+      const source = item.role === 'user'
+        ? sources.find(source => source.itemIds.includes(item.id) || (item.clientMessageId && source.clientMessageId === item.clientMessageId))
+          ?? (item.turnId ? attachmentsByTurn.get(item.turnId) : undefined)
+        : undefined
+      if (source?.attachmentMessage) {
+        if (historyAttachmentIds.has(source.clientMessageId)) continue
+        historyAttachmentIds.add(source.clientMessageId)
+      }
+      /** 以实时已确认的附件消息身份归并，避免旧版历史换标识后出现重复行。 */
+      const id = (source?.attachmentMessage && source.itemIds[0]) || item.id
       /** 优先使用原生消息自带的时间。 */
       const timing = item.turnId ? timingByTurn.get(item.turnId) : undefined
       /** 来源文件只按实际保存的消息键恢复起止时刻。 */
@@ -227,10 +245,12 @@ export class BridgeConversationStore {
       const completedAt = item.completedAt ?? (completedItems && Object.hasOwn(completedItems, item.id) ? completedItems[item.id] : undefined)
       const turnStartedAt = item.turnStartedAt ?? timing?.turnStartedAt
       const turnCompletedAt = item.turnCompletedAt ?? timing?.turnCompletedAt
-      messages.set(item.id, {
+      messages.set(id, {
         ...item,
+        id,
         createdAt,
         ...(source ? { source: source.source, clientMessageId: source.clientMessageId } : {}),
+        ...source?.attachmentMessage,
         ...(completedAt ? { completedAt } : {}),
         ...(turnStartedAt ? { turnStartedAt } : {}),
         ...(turnCompletedAt ? { turnCompletedAt } : {}),
@@ -283,9 +303,12 @@ export class BridgeConversationRun {
   private timing: RunTiming = {}
   /** 用户消息首次被桥接接收的时间。 */
   private readonly userCreatedAt: string
-  constructor(private readonly store: BridgeConversationStore, private readonly threadId: string, private readonly source: BridgeConversationSource, private readonly clientMessageId: string, content: string) {
+  /** 带附件的用户消息在实时与持久化事件中用同一展示结构。 */
+  private readonly attachmentMessage?: AttachmentMessage
+  constructor(private readonly store: BridgeConversationStore, private readonly threadId: string, private readonly source: BridgeConversationSource, private readonly clientMessageId: string, content: string, attachmentNames: readonly string[]) {
     this.turn = { id: null, runId: this.runId, channel: source.channel, status: 'inProgress', updatedAt: new Date().toISOString(), canInterrupt: source.channel === 'web' }
     this.userCreatedAt = source.createdAt ?? this.turn.updatedAt
+    if (attachmentNames.length) this.attachmentMessage = { content, attachmentNames: [...attachmentNames] }
     this.upsert({ id: `client-${clientMessageId}`, turnId: null, role: 'user', kind: 'message', content, createdAt: this.userCreatedAt, status: 'inProgress', source: { ...source }, clientMessageId })
     this.publish({ type: 'turn.status', turn: { ...this.turn } })
     this.catalogChanged()
@@ -301,7 +324,10 @@ export class BridgeConversationRun {
   }
   /** 提交当前 item；用户占位仅通过稳定 clientMessageId 替换。 */
   private upsert(item: BridgeConversationItem): void {
-    if (item.role === 'user' && !item.id.startsWith('client-')) this.items.delete(`client-${this.clientMessageId}`)
+    if (item.role === 'user') {
+      if (this.attachmentMessage) Object.assign(item, this.attachmentMessage)
+      if (!item.id.startsWith('client-')) this.items.delete(`client-${this.clientMessageId}`)
+    }
     if (this.timing.turnStartedAt) item.turnStartedAt = this.timing.turnStartedAt
     if (this.timing.turnCompletedAt) item.turnCompletedAt = this.timing.turnCompletedAt
     this.items.set(item.id, item)
@@ -313,7 +339,7 @@ export class BridgeConversationRun {
     this.timer = undefined
     this.store.save(this.runId, { version: 1, threadId: this.threadId, pid: process.pid, updatedAt: new Date().toISOString(), messages: [...this.items.values()], turn: { ...this.turn }, events: this.events })
   }
-  /** 来源不包含正文，执行结束后的头像补全仍可安全更新。 */
+  /** 保存来源、时间和附件消息的展示快照。 */
   private persistSource(): void {
     this.store.saveSource(this.threadId, this.runId, {
       turnId: this.turn.id,
@@ -321,6 +347,7 @@ export class BridgeConversationRun {
       itemIds: [...this.userIds],
       source: { ...this.source, createdAt: this.userCreatedAt },
       timing: this.timing,
+      ...(this.attachmentMessage ? { attachmentMessage: this.attachmentMessage } : {}),
     })
   }
   /** 通知所有页面刷新目录。 */

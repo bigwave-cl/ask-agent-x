@@ -1,6 +1,6 @@
 import { prepareThreadTitle } from './thread-title.js'
 import { BridgeConversationStore } from './conversation-store.js'
-import type { BridgeConversationSource } from './conversation-contract.js'
+import type { BridgeConversationSource, BridgeTurnAttachment } from './conversation-contract.js'
 import { randomUUID } from 'node:crypto'
 import { bridgeWebClientName, createBridgeCodexEnvironment } from '../runtime/codex_identity.mjs'
 import { ensureBridgeCodexAuth, ensureBridgeProviderConfig } from '../runtime/codex_auth.mjs'
@@ -227,8 +227,8 @@ export class BridgeThreadSessionManager {
   }
 
   /** 排队取得跨进程锁后，为每轮发送建立独立执行进程。 */
-  async startTurn(threadId: string, text: string, workspace?: string, clientMessageId: string = randomUUID(), source: BridgeConversationSource = { channel: 'web' }): Promise<{ turnId: string | null }> {
-    if (!text.trim()) throw new Error('Message is required')
+  async startTurn(threadId: string, text: string, workspace?: string, clientMessageId: string = randomUUID(), source: BridgeConversationSource = { channel: 'web' }, attachments: readonly BridgeTurnAttachment[] = []): Promise<{ turnId: string | null }> {
+    if (!text.trim() && !attachments.length) throw new Error('Message is required')
     if (!(await this.canOperate())) throw new Error('Bridge service is not running or outside work time')
     const generation = this.generation
     const signal = this.lifecycle.signal
@@ -259,7 +259,9 @@ export class BridgeThreadSessionManager {
       if (signal.aborted || generation !== this.generation) throw new Error('Bridge session cancelled')
       session = new BridgeThreadSession(config.bridge.paths.codexBinary, project.path, config.bridge.paths.codexHome, config.bridge.paths.authFile, config.bridge.paths.configFile)
       const service = this.createExecutionService(session, project.path, project.projectId)
-      run = (await this.getConversationStore()).begin(threadId, { ...source, projectPath: project.path }, clientMessageId, text)
+      /** 历史只需用户正文和文件名，实际附件内容独立交给 Codex。 */
+      const attachmentNames = attachments.map(attachment => attachment.name)
+      run = (await this.getConversationStore()).begin(threadId, { ...source, projectPath: project.path }, clientMessageId, text, attachmentNames)
       const entry = { session, service, turnId: null as string | null, finish }
       this.executions.set(threadId, entry)
       /** 使用发送响应确认的回合 ID，判断是否接收通知并结束执行。 */
@@ -288,7 +290,7 @@ export class BridgeThreadSessionManager {
       await session.start()
       if (finished || signal.aborted || generation !== this.generation || !(await this.canOperate())) throw new Error('Bridge session cancelled')
       const result = await service.startTurn(threadId, text, clientMessageId, async metadata => {
-        await prepareThreadTitle(session!, threadId, text, {
+        await prepareThreadTitle(session!, threadId, text.trim() ? text : attachmentNames.join(', '), {
           metadata, stateDir: config.bridge.paths.stateDir, codexHome: config.bridge.paths.codexHome, signal,
           getClient: () => this.getManagementSession(),
           isValid: async () => {
@@ -298,7 +300,7 @@ export class BridgeThreadSessionManager {
           onTitle: title => { new BridgeConversationStore(config.bridge.paths.codexHome, config.bridge.paths.stateDir).notifyCatalog(threadId, title) },
         })
         acceptingTurnEvents = true
-      })
+      }, attachments)
       if (finished || signal.aborted || generation !== this.generation) throw new Error('Bridge session cancelled')
       entry.turnId = result.turnId
       if (result.turnId) {

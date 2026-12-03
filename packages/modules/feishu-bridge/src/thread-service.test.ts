@@ -24,6 +24,31 @@ describe('BridgeThreadService', () => {
     await expect(service.startTurn('t-1', '  ')).rejects.toThrow('Message is required')
   })
 
+  it('sends attachments without a user prompt through the native turn protocol', async () => {
+    /** 捕获实际发送的轮次参数。 */
+    const requests: { method: string; params: unknown }[] = []
+    /** 仅替换 app-server 传输，保留会话服务编排。 */
+    const service = new BridgeThreadService({ request: async (method, params) => {
+      requests.push({ method, params })
+      return method === 'turn/start' ? { turn: { id: 'turn' } } : { thread: { id: 'thread', cwd: '/tmp' } }
+    } })
+    await expect(service.startTurn('thread', '', 'client', undefined, [
+      { kind: 'image', name: 'screen.png', path: '/private/screen.png' },
+      { kind: 'text', name: 'notes.txt', text: 'first\nsecond' },
+      { kind: 'file', name: 'voice.wav', path: '/private/voice.wav' },
+      { kind: 'file', name: 'clip.mp4', path: '/private/clip.mp4' },
+    ])).resolves.toEqual({ turnId: 'turn' })
+    expect(requests.at(-1)).toEqual({ method: 'turn/start', params: {
+      threadId: 'thread', clientUserMessageId: 'client', summary: 'concise',
+      input: [
+        { type: 'localImage', path: '/private/screen.png' },
+        { type: 'text', text: '[AskX uploaded document data]\n{"name":"notes.txt","content":"first\\nsecond"}\n[/AskX uploaded document data]' },
+        { type: 'text', text: '[AskX uploaded document data]\n{"name":"voice.wav","path":"/private/voice.wav"}\n[/AskX uploaded document data]' },
+        { type: 'text', text: '[AskX uploaded document data]\n{"name":"clip.mp4","path":"/private/clip.mp4"}\n[/AskX uploaded document data]' },
+      ],
+    } })
+  })
+
   it('retains native turn seconds and item milliseconds when reading history', async () => {
     const service = new BridgeThreadService({ request: async () => ({ thread: {
       id: 't', turns: [{ id: 'turn', startedAt: 1767225600, completedAt: 1767225620, items: [

@@ -1,6 +1,83 @@
 /** 桥接消息的发送渠道。 */
 export type BridgeConversationChannel = 'feishu' | 'web'
 
+/** Bridge 单次发送与单个文件的上限，客户端预检及服务端校验共用。 */
+export const bridgeAttachmentLimits = {
+  /** 一条消息最多携带的附件数。 */
+  count: 20,
+  /** 草稿预检和上传接口共用的分类规则。 */
+  byKind: {
+    /** 图片上限为 20 MiB。 */
+    image: { maxBytes: 20 * 1024 ** 2 },
+    /** 音频上限为 20 MiB。 */
+    audio: { maxBytes: 20 * 1024 ** 2 },
+    /** 视频上限为 200 MiB。 */
+    video: { maxBytes: 200 * 1024 ** 2 },
+    /** 其他文件上限为 50 MiB。 */
+    file: { maxBytes: 50 * 1024 ** 2 },
+  },
+} as const
+
+/** 小文本可内联为资料块，较大的文本使用本地文件引用。 */
+export const bridgeInlineTextBytes = 128 * 1024
+
+/** 可作为本机 Codex 图片输入的文件后缀。 */
+export const bridgeImageExtensions = ['png', 'jpg', 'jpeg', 'webp'] as const
+
+/** 图片类别包含可上传为本地引用的图片格式。 */
+const attachmentImageExtensions = new Set([...bridgeImageExtensions, 'gif', 'avif', 'heic', 'heif', 'bmp', 'tif', 'tiff', 'svg', 'ico', 'apng', 'jxl', 'psd', 'jfif', 'dng'])
+/** 音频类别按常见后缀匹配，同一容器的扩展名按通用用途归类。 */
+const attachmentAudioExtensions = new Set(['mp3', 'wav', 'wave', 'm4a', 'm4b', 'aac', 'flac', 'ogg', 'oga', 'opus', 'aiff', 'aif', 'wma', 'amr', 'ac3', 'caf', 'mid', 'midi', 'weba'])
+/** 视频类别按常见后缀匹配，WebM 按视频计算。 */
+const attachmentVideoExtensions = new Set(['mp4', 'mov', 'webm', 'mkv', 'avi', 'm4v', 'wmv', 'mpeg', 'mpg', 'ogv', '3gp', '3g2', 'flv', 'vob', 'm2ts', 'rm', 'rmvb', 'asf'])
+
+/** 返回小写扩展名，只有一个前导点的文件名视为无扩展名。 */
+export function getBridgeAttachmentExtension(name: string): string {
+  /** 扩展名包含最后一个点之后的字符。 */
+  const dot = name.lastIndexOf('.')
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
+}
+
+/** 通过文件名为客户端预检和服务端上传选择同一上限。 */
+export function getBridgeAttachmentKind(name: string): keyof typeof bridgeAttachmentLimits.byKind {
+  /** 文件名无后缀时按普通文件计。 */
+  const extension = getBridgeAttachmentExtension(name)
+  if (attachmentImageExtensions.has(extension)) return 'image'
+  if (attachmentAudioExtensions.has(extension)) return 'audio'
+  if (attachmentVideoExtensions.has(extension)) return 'video'
+  return 'file'
+}
+
+/** 按 UTF-8 文本提供给 Agent 的文件后缀。 */
+export const bridgeTextExtensions = ['txt', 'md', 'log', 'csv', 'json', 'yaml', 'yml', 'xml', 'toml', 'js', 'jsx', 'ts', 'tsx', 'py', 'css', 'html', 'vue', 'sh', 'sql', 'go', 'rs', 'java', 'c', 'cpp', 'h', 'diff', 'patch'] as const
+
+/** 经服务端校验后交给 Codex 的本地附件。 */
+export type BridgeTurnAttachment =
+  | {
+    /** 用户可见的文件名。 */
+    name: string
+    /** 由 Codex App Server 加载的图片。 */
+    kind: 'image'
+    /** 服务端解析的本机路径。 */
+    path: string
+  }
+  | {
+    /** 用户可见的文件名。 */
+    name: string
+    /** 作为资料传入的 UTF-8 文本。 */
+    kind: 'text'
+    /** 已通过服务端校验的文件内容。 */
+    text: string
+  }
+  | {
+    /** 用户可见的文件名。 */
+    name: string
+    /** 由 Agent 按路径读取的普通附件。 */
+    kind: 'file'
+    /** 服务端解析的本机路径。 */
+    path: string
+  }
+
 /** 一条用户消息的来源；身份属于消息，不属于整个会话。 */
 export interface BridgeConversationSource {
   /** 发送渠道。 */
@@ -63,6 +140,8 @@ export interface BridgeConversationItem {
   kind: BridgeConversationItemKind
   /** 正文或可公开的过程摘要。 */
   content: string
+  /** 用户消息所携带的附件名称。 */
+  attachmentNames?: string[]
   /** 当前消息的生命周期。 */
   status: BridgeConversationStatus
   /** 消息的 ISO 创建时间。 */

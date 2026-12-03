@@ -429,3 +429,109 @@ test.each(['preflight', 'create'] as const)('edits during %s survive turn submis
     expect(page.error).toHaveBeenCalledOnce()
     page.scope.stop()
 })
+
+test('the draft accepts any filename and caps attachments at twenty across selections', async () => {
+    /** 通过正式草稿入口累计添加文件。 */
+    const { core, error, scope } = setupCore()
+    expect(core.acceptFiles.value).toBe('')
+    await core.addFiles(Array.from({ length: 19 }, (_, i) => new File(['x'], `file-${i}.bin`)))
+    await core.addFiles([new File(['x'], 'README'), new File(['x'], 'extra.zip')])
+    expect(core.attachments.value).toHaveLength(20)
+    expect(core.attachments.value.at(-1)?.name).toBe('README')
+    expect(error).toHaveBeenCalledExactlyOnceWith('bridge.conversation.attachments.count')
+    scope.stop()
+})
+
+test.each([
+    ['PHOTO.PNG', 20],
+    ['voice.mp3', 20],
+    ['clip.mp4', 200],
+    ['archive.zip', 50],
+] as const)('the draft enforces the %s limit at %i MiB', async (name, limitMiB) => {
+    /** 本地准入仅查看文件元数据，通过替身避免分配大文件。 */
+    const { core, error, scope } = setupCore()
+    /** 将受理和拒收样本放在精确的字节边界。 */
+    const limit = limitMiB * 1024 ** 2
+    /** 文件名决定客户端类别，默认 MIME 不提供分类依据。 */
+    const atLimit = new File(['x'], name)
+    /** 同名文件超出上限一字节。 */
+    const overLimit = new File(['x'], name)
+    Object.defineProperty(atLimit, 'size', { value: limit })
+    Object.defineProperty(overLimit, 'size', { value: limit + 1 })
+    await core.addFiles([atLimit, overLimit])
+    expect(core.attachments.value.map(entry => entry.file)).toEqual([atLimit])
+    expect(error).toHaveBeenCalledExactlyOnceWith('bridge.conversation.attachments.size')
+    scope.stop()
+})
+
+test('the draft rejects empty files', async () => {
+    /** 通过正式草稿入口传入空文件。 */
+    const { core, error, scope } = setupCore()
+    await core.addFiles([new File([], 'empty.txt')])
+    expect(core.attachments.value).toHaveLength(0)
+    expect(error).toHaveBeenCalledExactlyOnceWith('bridge.conversation.attachments.size')
+    scope.stop()
+})
+
+test('attachment-only submission snapshots files and preserves later additions', async () => {
+    const page = setupCore()
+    await Promise.resolve()
+    const upload = deferred<{ id: string, name: string }>()
+    page.fetch.mockImplementationOnce(() => upload.promise)
+    await page.core.addFiles([new File(['first'], '第一份.txt')])
+    expect(page.core.canSend.value).toBe(true)
+    const sending = page.core.send()
+    await vi.waitFor(() => expect(page.fetch.mock.calls.some(([url]) => url.endsWith('/attachments'))).toBe(true))
+    await page.core.addFiles([new File(['next'], 'next.md')])
+    upload.resolve({ id: 'accepted-id', name: '第一份.txt' })
+    await sending
+    expect(page.fetch.mock.calls.find(([url]) => url.endsWith('/turn'))?.[1].body).toMatchObject({ prompt: '', attachmentIds: ['accepted-id'] })
+    expect(page.core.attachments.value.map(file => file.name)).toEqual(['next.md'])
+    page.scope.stop()
+})
+
+test('an attachment rejection preserves the draft and reports the file error', async () => {
+    const page = setupCore()
+    await Promise.resolve()
+    page.fetch.mockRejectedValueOnce({ data: { data: { code: 'unsupported_attachment' } } })
+    page.core.draft.value = '请读附件'
+    await page.core.addFiles([new File(['input'], 'note.txt')])
+    await page.core.send()
+    expect(page.fetch.mock.calls.some(([url]) => url.endsWith('/turn'))).toBe(false)
+    expect(page.core.draft.value).toBe('请读附件')
+    expect(page.core.attachments.value).toHaveLength(1)
+    expect(page.error).toHaveBeenCalledWith('bridge.conversation.attachments.type')
+    page.scope.stop()
+})
+
+test.each(['remove', 'navigate'])('an in-flight attachment cannot reach a turn after %s', async action => {
+    const page = setupCore()
+    await Promise.resolve()
+    const upload = deferred<{ id: string, name: string }>()
+    page.fetch.mockImplementationOnce(() => upload.promise)
+    await page.core.addFiles([new File(['test'], 'note.txt')])
+    const sending = page.core.send()
+    await vi.waitFor(() => expect(page.fetch.mock.calls.some(([url]) => url.endsWith('/attachments'))).toBe(true))
+    if (action === 'navigate') page.threadId.value = 'other'
+    else page.core.removeFile(page.core.attachments.value[0]!.id)
+    upload.resolve({ id: 'unused', name: 'note.txt' })
+    await sending
+    expect(page.fetch.mock.calls.some(([url]) => url.endsWith('/turn'))).toBe(false)
+    expect(page.core.attachments.value).toHaveLength(0)
+    expect(page.error).not.toHaveBeenCalled()
+    page.scope.stop()
+})
+
+test('removing an attachment during preflight leaves the empty session uncreated', async () => {
+    const page = setupCore('', true, true)
+    const checking = deferred<boolean>()
+    page.requireRunning.mockImplementationOnce(() => checking.promise)
+    await page.core.addFiles([new File(['test'], 'note.txt')])
+    const sending = page.core.send()
+    page.core.removeFile(page.core.attachments.value[0]!.id)
+    checking.resolve(true)
+    await sending
+    expect(page.fetch).not.toHaveBeenCalled()
+    expect(page.threadId.value).toBe('')
+    page.scope.stop()
+})

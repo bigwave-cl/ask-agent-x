@@ -1033,6 +1033,20 @@
       "userMessage": "用户消息",
       "agentMessage": "Agent 消息",
       "imageMessage": "图片消息",
+      "attachments": {
+        "choose": "添加附件",
+        "remove": "移除 {name}",
+        "drop": "松开鼠标添加附件",
+        "list": "附件",
+        "type": "不支持 {name} 的文件格式",
+        "size": "{name} 为空或超过大小限制。单个图片最多 {imageMiB} MiB，音频最多 {audioMiB} MiB，视频最多 {videoMiB} MiB，其他文件最多 {fileMiB} MiB。",
+        "count": "最多可添加 {count} 个附件。",
+        "categoryCount": "{name} 所属类型的附件数量已达上限。",
+        "duration": "{name} 的时长超过上限。",
+        "fps": "{name} 的视频平均帧率超过上限。",
+        "metadata": "无法读取 {name} 所需的媒体信息。",
+        "failed": "无法上传 {name}，请重试发送。"
+      },
       "reasoning": "分析过程",
       "turnElapsed": "用时 {elapsed}",
       "elapsedSeconds": "{seconds} 秒",
@@ -1056,7 +1070,6 @@
       "connecting": "正在连接",
       "reconnecting": "正在重新连接",
       "streamError": "消息连接暂时不可用，请稍后重试",
-      "serviceSettings": "服务设置",
       "stop": "停止生成"
     },
     "refreshingGroups": "正在刷新…",
