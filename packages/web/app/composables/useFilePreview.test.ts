@@ -13,6 +13,7 @@ describe('useFilePreview', () => {
         ['image', 'sample', 'image/png'],
         ['video', 'clip.MP4', 'application/octet-stream'],
         ['audio', 'sample.WAV', ''],
+        ['file', 'README.md', 'text/markdown'],
         ['file', 'report.pdf', 'application/pdf'],
         ['file', 'report.png', 'application/pdf'],
     ] as const)('uses the %s preview kind for %s (%s)', (kind, name, mime) => {
@@ -59,7 +60,7 @@ describe('useFilePreview', () => {
         expect(create).toHaveBeenCalledTimes(3)
     })
 
-    it('opens ordinary files via native download and releases each download URL after the browser can read it', () => {
+    it('opens ordinary files as file preview cards without creating media URLs and downloads independently', () => {
         vi.useFakeTimers()
         /** 浏览器下载通过原生链接完成。 */
         const link = { href: '', download: '', click: vi.fn(), remove: vi.fn() }
@@ -70,13 +71,16 @@ describe('useFilePreview', () => {
         const create = vi.spyOn(URL, 'createObjectURL')
         /** 地址应在原生下载启动后再撤销。 */
         const revoke = vi.spyOn(URL, 'revokeObjectURL')
-        /** 普通文件由公共入口直接下载。 */
+        /** 普通文件支持打开卡片预览，也支持手动下载。 */
         const preview = useFilePreview()
-        /** 文件名需要在下载时原样保留。 */
-        const file = new File(['contents'], '原始报告.txt', { type: 'text/plain' })
+        /** 文件名需要在预览与下载时原样保留。 */
+        const file = new File(['# 标题'], '说明文档.md', { type: 'text/markdown' })
 
         expect(preview.open(file)).toBe(true)
-        expect(preview.active.value).toBeNull()
+        expect(preview.active.value).toMatchObject({ file, kind: 'file', url: null, index: 0, total: 1 })
+        expect(create).not.toHaveBeenCalled()
+
+        expect(preview.download(file)).toBe(true)
         expect(create).toHaveBeenCalledExactlyOnceWith(file)
         expect(link.href).toBe(create.mock.results[0]!.value)
         expect(link.download).toBe(file.name)
@@ -88,19 +92,19 @@ describe('useFilePreview', () => {
         expect(revoke).toHaveBeenCalledExactlyOnceWith(link.href)
     })
 
-    it('navigates the captured group in order from the selected file and skips ordinary files', () => {
+    it('navigates the captured group in order including ordinary files', () => {
         vi.stubGlobal('document', {})
         /** 组内文件按对象身份定位，同名文件也能独立切换。 */
         const first = new File(['first'], 'photo.png')
-        /** 与上一项同名的媒体。 */
+        /** 组内普通 Markdown 文件。 */
+        const ordinary = new File(['# Notes'], 'notes.md')
+        /** 与首项同名的图片文件。 */
         const selected = new File(['second'], 'photo.png')
-        /** 组内跳过的普通文件。 */
-        const ordinary = new File(['contents'], 'report.txt')
-        /** 组尾媒体。 */
+        /** 组尾音频文件。 */
         const last = new File(['audio'], 'voice.wav')
         /** 打开后允许调用方继续改动原数组。 */
         const files = [first, ordinary, selected, last]
-        /** 创建和撤销地址均只面向正在切换的媒体。 */
+        /** 创建和撤销地址仅面向媒体文件。 */
         const create = vi.spyOn(URL, 'createObjectURL')
         /** 验证切换和关闭会及时回收对应地址。 */
         const revoke = vi.spyOn(URL, 'revokeObjectURL')
@@ -108,76 +112,80 @@ describe('useFilePreview', () => {
         const preview = useFilePreview()
 
         expect(preview.openGroup(files, selected)).toBe(true)
-        expect(preview.active.value).toMatchObject({ file: selected, index: 1, total: 3 })
+        expect(preview.active.value).toMatchObject({ file: selected, index: 2, total: 4 })
         /** 组内切换时复用条目列表，避免缩略图反复重建。 */
         const items = preview.items.value
         expect(items.map(({ file, kind }) => ({ file, kind }))).toEqual([
             { file: first, kind: 'image' },
+            { file: ordinary, kind: 'file' },
             { file: selected, kind: 'image' },
             { file: last, kind: 'audio' },
         ])
         expect(create).toHaveBeenCalledOnce()
         files.reverse()
 
+        /** 切换到普通文件时释放上一个图片 URL，不创建新媒体 URL。 */
         expect(preview.move(-1)).toBe(true)
-        expect(preview.active.value).toMatchObject({ file: first, index: 0, total: 3 })
-        expect(preview.move(-1)).toBe(false)
+        expect(preview.active.value).toMatchObject({ file: ordinary, kind: 'file', url: null, index: 1, total: 4 })
         expect(revoke).toHaveBeenNthCalledWith(1, create.mock.results[0]!.value)
+        expect(create).toHaveBeenCalledOnce()
         expect(preview.items.value).toBe(items)
-        expect(preview.goTo(2)).toBe(true)
-        expect(preview.active.value).toMatchObject({ file: last, kind: 'audio', index: 2, total: 3 })
-        expect(preview.goTo(2)).toBe(true)
-        expect(preview.goTo(3)).toBe(false)
+
+        /** 切换到首项图片时按需创建 URL。 */
+        expect(preview.move(-1)).toBe(true)
+        expect(preview.active.value).toMatchObject({ file: first, kind: 'image', index: 0, total: 4 })
+        expect(preview.move(-1)).toBe(false)
+        expect(create).toHaveBeenCalledTimes(2)
+
+        expect(preview.goTo(3)).toBe(true)
+        expect(preview.active.value).toMatchObject({ file: last, kind: 'audio', index: 3, total: 4 })
+        expect(preview.goTo(3)).toBe(true)
+        expect(preview.goTo(4)).toBe(false)
         expect(preview.goTo(0.5)).toBe(false)
         expect(preview.items.value).toBe(items)
         expect(create).toHaveBeenCalledTimes(3)
-        expect(preview.move(-1)).toBe(true)
-        expect(preview.active.value).toMatchObject({ file: selected, index: 1, total: 3 })
-        expect(preview.move(1)).toBe(true)
-        expect(preview.move(1)).toBe(false)
-        expect(create).toHaveBeenCalledTimes(5)
 
         expect(preview.open(last)).toBe(true)
         expect(preview.active.value).toMatchObject({ file: last, index: 0, total: 1 })
         expect(preview.items.value).toMatchObject([{ file: last, kind: 'audio' }])
         expect(preview.move(-1)).toBe(false)
-        expect(create).toHaveBeenCalledTimes(5)
+        expect(create).toHaveBeenCalledTimes(3)
         preview.close()
         expect(preview.items.value).toEqual([])
         expect(preview.goTo(0)).toBe(false)
         expect(preview.move(1)).toBe(false)
-        expect(revoke).toHaveBeenNthCalledWith(5, create.mock.results[4]!.value)
+        expect(revoke).toHaveBeenNthCalledWith(3, create.mock.results[2]!.value)
     })
 
     it('keeps the active preview when the start file or next URL is unavailable', () => {
         vi.stubGlobal('document', {})
-        /** 默认从首个可预览媒体开始。 */
-        const first = new File(['image'], 'photo.png')
+        /** 默认从首个文件开始，支持普通文件作为起点。 */
+        const ordinary = new File(['# readme'], 'README.md')
         /** 模拟无法创建地址的后一项媒体。 */
         const next = new File(['audio'], 'voice.wav')
-        /** 普通文件不作为组内起点。 */
-        const ordinary = new File(['contents'], 'report.txt')
+        /** 组外文件无法作为起点。 */
+        const missing = new File(['other'], 'other.png')
         /** 控制预览地址创建失败。 */
         const create = vi.spyOn(URL, 'createObjectURL')
-        /** 失败时保留当前地址。 */
+        /** 失败时保留当前预览。 */
         const revoke = vi.spyOn(URL, 'revokeObjectURL')
         /** 预览组由 Hook 持有。 */
         const preview = useFilePreview()
 
-        expect(preview.openGroup([ordinary, first, next])).toBe(true)
+        expect(preview.openGroup([ordinary, next])).toBe(true)
         /** 记录失败前已提交的预览状态。 */
         const active = preview.active.value
-        expect(active).toMatchObject({ file: first, index: 0, total: 2 })
-        expect(preview.openGroup([ordinary])).toBe(false)
-        expect(preview.openGroup([ordinary, first], ordinary)).toBe(false)
-        expect(preview.openGroup([next], first)).toBe(false)
-        expect(create).toHaveBeenCalledOnce()
+        expect(active).toMatchObject({ file: ordinary, kind: 'file', url: null, index: 0, total: 2 })
+        expect(preview.openGroup([])).toBe(false)
+        expect(preview.openGroup([next], missing)).toBe(false)
+        expect(create).not.toHaveBeenCalled()
+
         create.mockImplementationOnce(() => { throw new Error('无法创建预览地址') })
         expect(preview.move(1)).toBe(false)
         expect(preview.active.value).toBe(active)
         expect(revoke).not.toHaveBeenCalled()
         expect(preview.move(1)).toBe(true)
-        expect(preview.active.value).toMatchObject({ file: next, index: 1, total: 2 })
+        expect(preview.active.value).toMatchObject({ file: next, kind: 'audio', index: 1, total: 2 })
         preview.close()
     })
 
@@ -187,7 +195,7 @@ describe('useFilePreview', () => {
         const create = vi.spyOn(URL, 'createObjectURL')
         /** 服务端渲染时模拟调用。 */
         const preview = useFilePreview()
-        /** 本地媒体仅在浏览器里打开。 */
+        /** 本地文件仅在浏览器里打开。 */
         const file = new File(['media'], 'photo.png', { type: 'image/png' })
         expect(preview.open(file)).toBe(false)
         expect(preview.openGroup([file])).toBe(false)

@@ -1,33 +1,33 @@
 import { computed, getCurrentScope, onScopeDispose, shallowRef } from 'vue'
 
-/** 页面可以直接展示的本地媒体类型。 */
-type FilePreviewMediaKind = 'image' | 'video' | 'audio'
+/** 页面预览支持的本地文件类型，普通文件展示文件卡片与下载入口。 */
+export type FilePreviewKind = 'image' | 'video' | 'audio' | 'file'
 
-/** 当前打开的本地媒体及供浏览器加载的地址。 */
+/** 当前打开的本地文件及供浏览器加载的媒体地址。 */
 export interface FilePreview {
     /** 原始文件。 */
     readonly file: File
-    /** 用于选择图片、视频或音频组件的类型。 */
-    readonly kind: FilePreviewMediaKind
-    /** 随预览关闭、替换和卸载释放的本地对象 URL。 */
-    readonly url: string
+    /** 用于选择图片、视频、音频或普通文件卡片的类型。 */
+    readonly kind: FilePreviewKind
+    /** 媒体预览使用的本地对象 URL；普通文件无需对象 URL，固定为 null。 */
+    readonly url: string | null
     /** 当前文件在预览组中的下标，从零开始。 */
     readonly index: number
-    /** 预览组内可预览的文件数。 */
+    /** 预览组内的文件总数。 */
     readonly total: number
 }
 
-/** 创建预览地址所需的文件和归一化媒体类型。 */
+/** 建立预览条目所需的文件、类型和归一化 MIME。 */
 interface PreviewEntry extends Pick<FilePreview, 'file' | 'kind'> {
-    /** 浏览器解码时使用的 MIME。 */
+    /** 浏览器解码媒体时使用的 MIME。 */
     readonly mime: string
 }
 
-/** 同一预览事务内的组快照和当前媒体。 */
+/** 同一预览事务内的组快照和当前文件。 */
 interface PreviewState {
-    /** 按预览顺序排列的媒体条目。 */
+    /** 按预览顺序排列的文件条目。 */
     readonly entries: readonly PreviewEntry[]
-    /** 当前媒体及其组内位置。 */
+    /** 当前打开的文件及其组内位置。 */
     readonly active: FilePreview
 }
 
@@ -58,48 +58,48 @@ export function getFilePreviewMime(file: File): string {
     return (extension && mediaTypesByExtension.get(extension)) || ''
 }
 
-/** 根据 MIME 大类选择预览组件，其他类型走下载。 */
-function kindFromMime(mime: string): FilePreviewMediaKind | 'file' {
+/** 根据 MIME 大类选择预览模式，非媒体文件归类为普通文件卡片。 */
+function kindFromMime(mime: string): FilePreviewKind {
     /** MIME 大类。 */
     const [kind, subtype] = mime.split('/')
     if (subtype && (kind === 'image' || kind === 'video' || kind === 'audio')) return kind
     return 'file'
 }
 
-/** 获取文件对应的预览或下载类型，供调用方展示操作。 */
-export function getFilePreviewKind(file: File): FilePreviewMediaKind | 'file' {
+/** 获取文件对应的预览类型，供调用方展示列表图标与预览视图。 */
+export function getFilePreviewKind(file: File): FilePreviewKind {
     return kindFromMime(getFilePreviewMime(file))
 }
 
-/** 提取可预览文件的类型与 MIME，普通文件返回空。 */
-function getPreviewEntry(file: File): PreviewEntry | null {
+/** 将原始文件归一化为可进入预览组的条目。 */
+function createPreviewEntry(file: File): PreviewEntry {
     /** 补全的 MIME 同时用于媒体分类和浏览器解码。 */
     const mime = getFilePreviewMime(file)
-    /** 当前文件对应的媒体种类。 */
+    /** 当前文件对应的预览类型。 */
     const kind = kindFromMime(mime)
-    return kind === 'file' ? null : { file, kind, mime }
+    return { file, kind, mime }
 }
 
-/** 提供本地图片、视频、音频预览状态，以及保留文件名的浏览器下载。 */
+/** 提供本地图片、视频、音频及普通文件的预览状态，以及保留文件名的浏览器下载。 */
 export function useFilePreview() {
-    /** 一次提交组快照与当前媒体。 */
+    /** 一次提交组快照与当前文件。 */
     const state = shallowRef<PreviewState | null>(null)
-    /** 当前打开的媒体，一次只持有一个对象 URL。 */
+    /** 当前打开的文件，媒体类型一次只持有一个对象 URL。 */
     const active = computed(() => state.value?.active ?? null)
-    /** 可预览媒体列表，组内导航时保持列表引用。 */
+    /** 当前预览组内的全部文件列表，组内导航时保持列表引用。 */
     const items = computed<readonly Pick<FilePreview, 'file' | 'kind'>[]>(() => state.value?.entries ?? emptyEntries)
-    /** 调用作用域销毁后不再打开媒体或启动下载。 */
+    /** 调用作用域销毁后不再打开预览或启动下载。 */
     let disposed = false
 
-    /** 关闭当前预览并立即释放本地媒体地址。 */
+    /** 关闭当前预览并立即释放已创建的本地媒体地址。 */
     function close(): void {
         /** 在通知调用方前记录待释放地址。 */
         const previous = active.value
         state.value = null
-        if (previous) URL.revokeObjectURL(previous.url)
+        if (previous?.url) URL.revokeObjectURL(previous.url)
     }
 
-    /** 启动原生下载。下载地址独立于预览，关闭播放器后仍可下载。 */
+    /** 启动原生下载。下载地址独立于预览，关闭预览后仍可下载。 */
     function download(file: File): boolean {
         if (disposed || typeof document === 'undefined' || typeof URL.createObjectURL !== 'function') return false
         /** 为本次下载创建独立的本地地址。 */
@@ -121,63 +121,65 @@ export function useFilePreview() {
         finally { link.remove() }
     }
 
-    /** 打开指定媒体，成功后提交组快照和当前位置。 */
+    /** 打开指定文件，成功后提交组快照和当前位置。 */
     function show(entries: readonly PreviewEntry[], index: number): boolean {
         if (disposed || typeof document === 'undefined' || typeof URL.createObjectURL !== 'function') return false
-        /** 越界或无可预览文件时保留当前状态。 */
+        /** 越界或空列表时保留当前状态。 */
         const entry = entries[index]
         if (!entry) return false
 
-        /** 记录旧媒体以复用地址或在切换后释放。 */
+        /** 记录旧预览以复用地址或在切换后释放。 */
         const previous = active.value
         if (state.value?.entries === entries && previous?.index === index) return true
-        /** 当前条目的原始文件、媒体类型与解码 MIME。 */
+        /** 当前条目的原始文件、预览类型与解码 MIME。 */
         const { file, kind, mime } = entry
-        /** 同一文件在新预览组内仍可复用原地址。 */
-        let url = previous?.file === file ? previous.url : undefined
-        if (!url) {
-            try {
-                /** 缺少 MIME 时为新的本地 Blob 补全解码类型。 */
-                const source = mime === file.type ? file : file.slice(0, file.size, mime)
-                url = URL.createObjectURL(source)
-            }
-            catch {
-                return false
+
+        /** 普通文件不需要对象 URL，媒体文件复用或按需创建对象 URL。 */
+        let url: string | null = null
+        if (kind !== 'file') {
+            url = previous?.file === file && previous.url ? previous.url : null
+            if (!url) {
+                try {
+                    /** 缺少 MIME 时为新的本地 Blob 补全解码类型。 */
+                    const source = mime === file.type ? file : file.slice(0, file.size, mime)
+                    url = URL.createObjectURL(source)
+                }
+                catch {
+                    return false
+                }
             }
         }
 
-        /** 当前媒体与位置相同且复用地址时沿用已有对象。 */
-        const current = previous?.url === url && previous.index === index && previous.total === entries.length
+        /** 当前文件与位置相同且地址未变时沿用已有对象。 */
+        const current = previous?.file === file && previous.url === url && previous.index === index && previous.total === entries.length
             ? previous
             : { file, kind, url, index, total: entries.length }
         state.value = { active: current, entries }
-        if (previous && previous.url !== url) URL.revokeObjectURL(previous.url)
+        if (previous?.url && previous.url !== url) URL.revokeObjectURL(previous.url)
         return true
     }
 
-    /** 打开本地媒体，其他文件交给浏览器下载。 */
+    /** 打开单个本地文件预览（包含普通文件卡片预览）。 */
     function open(file: File): boolean {
-        /** 单文件入口保留普通文件的下载行为。 */
-        const entry = getPreviewEntry(file)
-        return entry ? show([entry], 0) : download(file)
+        return show([createPreviewEntry(file)], 0)
     }
 
     /**
-     * 按传入顺序打开一组可预览媒体。
+     * 按传入顺序打开一组本地文件预览（包含图片、视频、音频和普通文件）。
      * @param files 用于建立预览组快照的原始文件。
-     * @param startFile 指定打开的组内文件，省略时打开首个可预览媒体。
+     * @param startFile 指定打开的组内文件，省略时打开首个文件。
      * @returns 成功打开时返回 true。
      */
     function openGroup(files: readonly File[], startFile?: File): boolean {
-        /** 保留可预览项的原有顺序，并缓存解码所需的 MIME。 */
-        const entries = files.map(getPreviewEntry).filter(entry => entry !== null)
+        /** 保留全部文件的原有顺序，并缓存解码所需的 MIME。 */
+        const entries = files.map(createPreviewEntry)
         /** 按文件对象定位起点，支持组内同名文件。 */
         const index = startFile ? entries.findIndex(entry => entry.file === startFile) : 0
         return show(entries, index)
     }
 
     /**
-     * 跳转到当前组内的指定媒体。
+     * 跳转到当前组内的指定文件。
      * @param index 从零开始的组内索引。
      * @returns 跳转成功时返回 true。
      */
@@ -187,7 +189,7 @@ export function useFilePreview() {
     }
 
     /**
-     * 在当前组内切换到相邻媒体，抵达首尾时停止。
+     * 在当前组内切换到相邻文件，抵达首尾时停止。
      * @param offset -1 表示上一项，1 表示下一项。
      * @returns 切换成功时返回 true。
      */
