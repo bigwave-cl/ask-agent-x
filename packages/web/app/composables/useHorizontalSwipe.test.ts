@@ -241,6 +241,50 @@ describe('useHorizontalSwipe', () => {
         vi.unstubAllGlobals()
     })
 
+    it('does not treat overflow-visible slide tracks as native horizontal scroll containers', () => {
+        vi.useFakeTimers()
+        class MockElement {
+            readonly scrollWidth: number
+            readonly clientWidth: number
+            readonly scrollLeft = 0
+            readonly overflowX: string
+            readonly parentElement: MockElement | null = null
+
+            constructor(overflowX: string, scrollWidth: number, clientWidth: number) {
+                this.overflowX = overflowX
+                this.scrollWidth = scrollWidth
+                this.clientWidth = clientWidth
+            }
+
+            closest(): MockElement | null {
+                return null
+            }
+        }
+        vi.stubGlobal('Element', MockElement)
+        vi.stubGlobal('getComputedStyle', (el: MockElement) => ({ overflowX: el.overflowX }))
+
+        const onSwipe = vi.fn()
+        const swipe = useHorizontalSwipe({ onSwipe, wheelThreshold: 60, transitionDurationMs: 300 })
+
+        /** overflow-x: visible 的三槽位轨道虽有溢出宽度，但不是可滚动容器，正向滚轮应正常切页。 */
+        const visibleTrack = new MockElement('visible', 1600, 800) as unknown as EventTarget
+        const forwardWheel = createWheelEvent({ target: visibleTrack, deltaX: 120, deltaY: 0 })
+        swipe.onWheel(forwardWheel)
+        expect(forwardWheel.preventDefault).toHaveBeenCalledOnce()
+        vi.advanceTimersByTime(300)
+        expect(onSwipe).toHaveBeenCalledExactlyOnceWith(1)
+
+        /** 真正 overflow-x: auto 的横向滚动容器则应放行原生滚动。 */
+        vi.advanceTimersByTime(400)
+        const scrollableBox = new MockElement('auto', 1600, 800) as unknown as EventTarget
+        const nativeScrollWheel = createWheelEvent({ target: scrollableBox, deltaX: 120, deltaY: 0 })
+        swipe.onWheel(nativeScrollWheel)
+        expect(nativeScrollWheel.preventDefault).not.toHaveBeenCalled()
+        expect(onSwipe).toHaveBeenCalledTimes(1)
+
+        vi.unstubAllGlobals()
+    })
+
     it('does not trigger swipes when disabled', () => {
         const onSwipe = vi.fn()
         const swipe = useHorizontalSwipe({

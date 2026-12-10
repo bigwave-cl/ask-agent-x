@@ -110,12 +110,14 @@ function shouldIgnorePointerStart(event: PointerEvent): boolean {
     return isInsideNativeInteractive(event.target)
 }
 
-/** 判断目标是否处于尚未滚到尽头的原生横向滚动容器内。 */
+/** 判断目标是否处于真正允许滚动且尚未滚到尽头的原生横向滚动容器内。 */
 function hasScrollableHorizontalAncestor(target: EventTarget | null, currentTarget: EventTarget | null, deltaX: number): boolean {
-    if (typeof Element === 'undefined' || !(target instanceof Element)) return false
+    if (typeof Element === 'undefined' || typeof getComputedStyle !== 'function' || !(target instanceof Element)) return false
     let node: Element | null = target
     while (node && node !== currentTarget) {
-        if (node.scrollWidth > node.clientWidth + 1) {
+        const overflowX = getComputedStyle(node).overflowX
+        const isScrollable = overflowX === 'auto' || overflowX === 'scroll' || overflowX === 'overlay'
+        if (isScrollable && node.scrollWidth > node.clientWidth + 1) {
             const canScrollRight = deltaX > 0 && node.scrollLeft + node.clientWidth < node.scrollWidth - 1
             const canScrollLeft = deltaX < 0 && node.scrollLeft > 1
             if (canScrollRight || canScrollLeft) return true
