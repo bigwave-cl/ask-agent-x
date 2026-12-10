@@ -5,6 +5,7 @@ import DemoCopyButton from '../../components/DemoCopyButton.vue'
 import DemoSection from '../../components/DemoSection.vue'
 import DemoComponentMount from './DemoComponentMount.vue'
 import DemoDropUpload from './DemoDropUpload.vue'
+import DemoFilePreview from './DemoFilePreview.vue'
 import DemoMittEventHandler from './DemoMittEventHandler.vue'
 import DemoPasteFiles from './DemoPasteFiles.vue'
 
@@ -16,6 +17,7 @@ const openSections = reactive({
     componentMount: false,
     pasteFiles: false,
     dropUpload: false,
+    filePreview: true,
     mittEventHandler: false,
 })
 const toast = useToast()
@@ -301,6 +303,8 @@ onBeforeUnmount(() => {
         <DemoPasteFiles v-model="openSections.pasteFiles" />
 
         <DemoDropUpload v-model="openSections.dropUpload" />
+
+        <DemoFilePreview v-model="openSections.filePreview" />
 
         <DemoMittEventHandler v-model="openSections.mittEventHandler" />
     </div>
