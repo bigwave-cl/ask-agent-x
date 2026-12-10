@@ -328,6 +328,31 @@ describe('useVideoThumbnailQueue', () => {
         queue.dispose()
     })
 
+    it('pauses dispatching queued tasks during high-priority animations and resumes when idle', async () => {
+        const jobs: DispatchedWorkerJob[] = []
+        const queue = useVideoThumbnailQueue({
+            maxConcurrency: 2,
+            captureFrame: async () => createMockBitmap() as unknown as ImageBitmap,
+            createWorker: () => new MockWorker(job => jobs.push(job)) as unknown as Worker,
+        })
+
+        queue.pause()
+        const pending = queue.enqueue(createVideoFile('deferred.mp4'))
+        await Promise.resolve()
+        expect(jobs).toHaveLength(0)
+        expect(queue.activeCount.value).toBe(0)
+        expect(queue.queuedCount.value).toBe(1)
+
+        queue.resume()
+        await vi.waitFor(() => {
+            expect(jobs).toHaveLength(1)
+        })
+        const expected = new Blob(['ok'], { type: 'image/jpeg' })
+        jobs[0]!.respond({ blob: expected })
+        expect(await pending).toBe(expected)
+        queue.dispose()
+    })
+
     it('returns null safely when running in SSR without browser media APIs', async () => {
         vi.stubGlobal('document', undefined)
         vi.stubGlobal('Worker', undefined)

@@ -203,6 +203,8 @@ export function useVideoThumbnailQueue(options: VideoThumbnailQueueOptions = {})
     const busyWorkers = new Set<Worker>()
     /** 队列是否已经释放。 */
     let disposed = false
+    /** 队列是否因高优先级动画暂停调度新任务。 */
+    let paused = false
     /** 发送给 Worker 的请求递增编号。 */
     let sequence = 0
 
@@ -324,7 +326,7 @@ export function useVideoThumbnailQueue(options: VideoThumbnailQueueOptions = {})
 
     /** 按当前并发上限持续从等待队列拉取任务执行。 */
     function pump(): void {
-        while (!disposed && activeCount.value < maxConcurrency.value && queue.length > 0) {
+        while (!disposed && !paused && activeCount.value < maxConcurrency.value && queue.length > 0) {
             const task = queue.shift()!
             task.queued = false
             queuedCount.value = queue.length
@@ -421,10 +423,23 @@ export function useVideoThumbnailQueue(options: VideoThumbnailQueueOptions = {})
         pump()
     }
 
+    /** 暂停调度新的排队任务，在切换动画等高优先级交互期间礼让主线程与解码器。 */
+    function pause(): void {
+        paused = true
+    }
+
+    /** 恢复调度排队中的视频封面裁切任务。 */
+    function resume(): void {
+        if (!paused) return
+        paused = false
+        pump()
+    }
+
     /** 取消全部等待与进行中的任务，并终止所有 Worker。 */
     function dispose(): void {
         if (disposed) return
         disposed = true
+        paused = false
 
         for (const task of queue.splice(0)) {
             task.queued = false
@@ -450,6 +465,8 @@ export function useVideoThumbnailQueue(options: VideoThumbnailQueueOptions = {})
     return {
         enqueue,
         setMaxConcurrency,
+        pause,
+        resume,
         dispose,
         maxConcurrency: readonly(maxConcurrency),
         activeCount: readonly(activeCount),
