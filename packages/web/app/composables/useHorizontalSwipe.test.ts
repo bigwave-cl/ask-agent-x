@@ -55,17 +55,19 @@ describe('useHorizontalSwipe', () => {
         expect(swipe.isAnimating.value).toBe(false)
         expect(swipe.offsetX.value).toBe(-140)
 
-        /** 松手后先平滑滑行到 -(500 + 24) = -524，尚未立即硬切。 */
+        /** 松手后先平滑滑行到 -(500 + 24) = -524，并立即暴露切页方向，尚未硬切。 */
         vi.advanceTimersByTime(100)
         swipe.onPointerUp(createPointerEvent({ clientX: 160, clientY: 104 }))
         expect(swipe.isDragging.value).toBe(false)
         expect(swipe.isAnimating.value).toBe(true)
+        expect(swipe.pendingDirection.value).toBe(1)
         expect(swipe.offsetX.value).toBe(-524)
         expect(onSwipe).not.toHaveBeenCalled()
 
-        /** 过渡结束后静默归零并提交切换。 */
+        /** 过渡结束后静默归零并提交切换，清空待提交方向。 */
         vi.advanceTimersByTime(300)
         expect(swipe.isAnimating.value).toBe(false)
+        expect(swipe.pendingDirection.value).toBeNull()
         expect(swipe.offsetX.value).toBe(0)
         expect(onSwipe).toHaveBeenCalledExactlyOnceWith(1)
     })
@@ -179,20 +181,24 @@ describe('useHorizontalSwipe', () => {
 
         swipe.onWheel(secondWheel)
         expect(swipe.isAnimating.value).toBe(true)
+        expect(swipe.pendingDirection.value).toBe(1)
         expect(swipe.offsetX.value).toBe(-524)
 
         /** 冷却期内的惯性滚动不会连跳。 */
         vi.advanceTimersByTime(100)
         swipe.onWheel(createWheelEvent({ deltaX: 90, deltaY: 0 }))
         vi.advanceTimersByTime(200)
+        expect(swipe.pendingDirection.value).toBeNull()
         expect(onSwipe).toHaveBeenCalledTimes(1)
         expect(onSwipe).toHaveBeenNthCalledWith(1, 1)
 
         /** 冷却结束后允许反向滑动切换到上一项。 */
         vi.advanceTimersByTime(100)
         swipe.onWheel(createWheelEvent({ deltaX: -80, deltaY: 0 }))
+        expect(swipe.pendingDirection.value).toBe(-1)
         expect(swipe.offsetX.value).toBe(524)
         vi.advanceTimersByTime(300)
+        expect(swipe.pendingDirection.value).toBeNull()
         expect(onSwipe).toHaveBeenCalledTimes(2)
         expect(onSwipe).toHaveBeenNthCalledWith(2, -1)
     })

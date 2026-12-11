@@ -171,6 +171,8 @@ export function useHorizontalSwipe(options: HorizontalSwipeOptions): {
     isDragging: Readonly<Ref<boolean>>
     /** 当前是否正在执行松手吸附或切页过渡动画。 */
     isAnimating: Readonly<Ref<boolean>>
+    /** 正在执行的切页动画目标方向（-1 上一项 / 1 下一项），用于在动画起步瞬间同步外部导航。 */
+    pendingDirection: Readonly<Ref<HorizontalSwipeDirection | null>>
     /** 绑定到三槽位水平轨道的 transform 与 transition 样式。 */
     trackStyle: Readonly<Ref<Record<string, string>>>
     /** 编程式触发平滑滑动切页（供左右按钮、方向键或触控板复用）。 */
@@ -217,8 +219,8 @@ export function useHorizontalSwipe(options: HorizontalSwipeOptions): {
     const isAnimating = ref(false)
     /** 当前活跃的指针拖拽记录。 */
     let activeDrag: ActivePointerDrag | null = null
-    /** 正在滑行动画中等待提交的切换方向。 */
-    let pendingSwipeDirection: HorizontalSwipeDirection | null = null
+    /** 正在滑行动画中等待提交的切换方向，用于动画起步瞬间同步外部导航。 */
+    const pendingSwipeDirection = ref<HorizontalSwipeDirection | null>(null)
     /** 吸附/切页动画完成后的结算计时器。 */
     let animationTimer: ReturnType<typeof setTimeout> | undefined
     /** 触控板累计横向滚动量。 */
@@ -265,8 +267,8 @@ export function useHorizontalSwipe(options: HorizontalSwipeOptions): {
     /** 立即结算正在进行中的切页动画，保证快速连续操作不丢步。 */
     function settlePendingAnimation(): void {
         clearAnimationTimer()
-        const direction = pendingSwipeDirection
-        pendingSwipeDirection = null
+        const direction = pendingSwipeDirection.value
+        pendingSwipeDirection.value = null
         isAnimating.value = false
         offsetX.value = 0
         if (direction) options.onSwipe(direction)
@@ -301,14 +303,14 @@ export function useHorizontalSwipe(options: HorizontalSwipeOptions): {
     function animateTo(targetOffset: number, commitDirection: HorizontalSwipeDirection | null): void {
         clearAnimationTimer()
         if (prefersReducedMotion() || transitionDurationMs <= 0) {
-            pendingSwipeDirection = null
+            pendingSwipeDirection.value = null
             isAnimating.value = false
             offsetX.value = 0
             if (commitDirection) options.onSwipe(commitDirection)
             return
         }
 
-        pendingSwipeDirection = commitDirection
+        pendingSwipeDirection.value = commitDirection
         isAnimating.value = true
         offsetX.value = targetOffset
         animationTimer = setTimeout(() => {
@@ -323,7 +325,7 @@ export function useHorizontalSwipe(options: HorizontalSwipeOptions): {
      */
     function swipeTo(direction: HorizontalSwipeDirection): boolean {
         if (!isEnabled()) return false
-        if (pendingSwipeDirection) settlePendingAnimation()
+        if (pendingSwipeDirection.value) settlePendingAnimation()
         if (!canMove(direction)) return false
 
         releaseDragTracking()
@@ -336,7 +338,7 @@ export function useHorizontalSwipe(options: HorizontalSwipeOptions): {
     function reset(): void {
         releaseDragTracking()
         clearAnimationTimer()
-        pendingSwipeDirection = null
+        pendingSwipeDirection.value = null
         isAnimating.value = false
         offsetX.value = 0
         clearWheelState()
@@ -345,7 +347,7 @@ export function useHorizontalSwipe(options: HorizontalSwipeOptions): {
     /** 记录按下起点；若上一轮动画仍在进行则先平滑结算。 */
     function onPointerDown(event: PointerEvent): void {
         if (!isEnabled() || !event.isPrimary || activeDrag || shouldIgnorePointerStart(event)) return
-        if (pendingSwipeDirection || isAnimating.value) settlePendingAnimation()
+        if (pendingSwipeDirection.value || isAnimating.value) settlePendingAnimation()
 
         const now = Date.now()
         activeDrag = {
@@ -481,6 +483,7 @@ export function useHorizontalSwipe(options: HorizontalSwipeOptions): {
         offsetX: readonly(offsetX),
         isDragging: readonly(isDragging),
         isAnimating: readonly(isAnimating),
+        pendingDirection: readonly(pendingSwipeDirection),
         trackStyle: readonly(trackStyle),
         swipeTo,
         onPointerDown,
