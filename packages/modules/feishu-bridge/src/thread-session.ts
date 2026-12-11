@@ -1,6 +1,6 @@
 import { prepareThreadTitle } from './thread-title.js'
 import { BridgeConversationStore } from './conversation-store.js'
-import type { BridgeConversationSource, BridgeTurnAttachment } from './conversation-contract.js'
+import { getBridgeAttachmentKind, type BridgeConversationAttachment, type BridgeConversationSource, type BridgeTurnAttachment } from './conversation-contract.js'
 import { randomUUID } from 'node:crypto'
 import { bridgeWebClientName, createBridgeCodexEnvironment } from '../runtime/codex_identity.mjs'
 import { ensureBridgeCodexAuth, ensureBridgeProviderConfig } from '../runtime/codex_auth.mjs'
@@ -259,9 +259,17 @@ export class BridgeThreadSessionManager {
       if (signal.aborted || generation !== this.generation) throw new Error('Bridge session cancelled')
       session = new BridgeThreadSession(config.bridge.paths.codexBinary, project.path, config.bridge.paths.codexHome, config.bridge.paths.authFile, config.bridge.paths.configFile)
       const service = this.createExecutionService(session, project.path, project.projectId)
-      /** 历史只需用户正文和文件名，实际附件内容独立交给 Codex。 */
+      /** 历史保留用户正文、文件名及可供 Web 预览的附件摘要，实际附件内容独立交给 Codex。 */
       const attachmentNames = attachments.map(attachment => attachment.name)
-      run = (await this.getConversationStore()).begin(threadId, { ...source, projectPath: project.path }, clientMessageId, text, attachmentNames)
+      const conversationAttachments: BridgeConversationAttachment[] = attachments
+        .filter((attachment): attachment is BridgeTurnAttachment & { id: string } => typeof attachment.id === 'string' && attachment.id.length > 0)
+        .map(attachment => ({
+          id: attachment.id,
+          name: attachment.name,
+          kind: getBridgeAttachmentKind(attachment.name),
+          ...(typeof attachment.size === 'number' ? { size: attachment.size } : {}),
+        }))
+      run = (await this.getConversationStore()).begin(threadId, { ...source, projectPath: project.path }, clientMessageId, text, attachmentNames, conversationAttachments)
       const entry = { session, service, turnId: null as string | null, finish }
       this.executions.set(threadId, entry)
       /** 使用发送响应确认的回合 ID，判断是否接收通知并结束执行。 */

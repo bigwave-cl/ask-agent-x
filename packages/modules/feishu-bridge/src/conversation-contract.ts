@@ -54,29 +54,53 @@ export const bridgeTextExtensions = ['txt', 'md', 'log', 'csv', 'json', 'yaml', 
 /** 经服务端校验后交给 Codex 的本地附件。 */
 export type BridgeTurnAttachment =
   | {
+    /** 服务端生成的受控附件标识（Web 端附件存在，供历史预览）。 */
+    id?: string
     /** 用户可见的文件名。 */
     name: string
+    /** 附件字节数。 */
+    size?: number
     /** 由 Codex App Server 加载的图片。 */
     kind: 'image'
     /** 服务端解析的本机路径。 */
     path: string
   }
   | {
+    /** 服务端生成的受控附件标识（Web 端附件存在，供历史预览）。 */
+    id?: string
     /** 用户可见的文件名。 */
     name: string
+    /** 附件字节数。 */
+    size?: number
     /** 作为资料传入的 UTF-8 文本。 */
     kind: 'text'
     /** 已通过服务端校验的文件内容。 */
     text: string
   }
   | {
+    /** 服务端生成的受控附件标识（Web 端附件存在，供历史预览）。 */
+    id?: string
     /** 用户可见的文件名。 */
     name: string
+    /** 附件字节数。 */
+    size?: number
     /** 由 Agent 按路径读取的普通附件。 */
     kind: 'file'
     /** 服务端解析的本机路径。 */
     path: string
   }
+
+/** 历史与实时消息中可供客户端预览和下载的附件摘要。 */
+export interface BridgeConversationAttachment {
+  /** 服务端生成的受控附件标识。 */
+  id: string
+  /** 用户可见的原始文件名。 */
+  name: string
+  /** 归一化后的附件类别（图片/音频/视频/普通文件）。 */
+  kind: keyof typeof bridgeAttachmentLimits.byKind
+  /** 附件字节数，兼容旧记录时可缺省。 */
+  size?: number
+}
 
 /** 一条用户消息的来源；身份属于消息，不属于整个会话。 */
 export interface BridgeConversationSource {
@@ -140,8 +164,10 @@ export interface BridgeConversationItem {
   kind: BridgeConversationItemKind
   /** 正文或可公开的过程摘要。 */
   content: string
-  /** 用户消息所携带的附件名称。 */
+  /** 用户消息所携带的附件名称（兼容旧历史记录）。 */
   attachmentNames?: string[]
+  /** 用户消息所携带的可预览附件摘要。 */
+  attachments?: BridgeConversationAttachment[]
   /** 当前消息的生命周期。 */
   status: BridgeConversationStatus
   /** 消息的 ISO 创建时间。 */

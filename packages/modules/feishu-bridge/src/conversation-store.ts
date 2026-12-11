@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync, unlinkSync, statSync, realpathSync, watch } from 'node:fs'
 import { resolve, join } from 'node:path'
-import type { BridgeConversationEvent, BridgeConversationItem, BridgeConversationSnapshot, BridgeConversationSource, BridgeConversationTurn } from './conversation-contract.js'
+import type { BridgeConversationAttachment, BridgeConversationEvent, BridgeConversationItem, BridgeConversationSnapshot, BridgeConversationSource, BridgeConversationTurn } from './conversation-contract.js'
 import { conversationRecord, conversationTimestamp, normalizeConversationItem, normalizeConversationStatus } from './conversation-normalizer.js'
 
 /** 轮次起止时间及各消息完成时刻，与事件保留期分开持久化。 */
@@ -17,7 +17,7 @@ interface RunTiming {
 }
 
 /** 附件轮次中用户消息的展示快照。 */
-type AttachmentMessage = Pick<BridgeConversationItem, 'content'> & Required<Pick<BridgeConversationItem, 'attachmentNames'>>
+type AttachmentMessage = Pick<BridgeConversationItem, 'content' | 'attachments'> & Required<Pick<BridgeConversationItem, 'attachmentNames'>>
 
 /** 持久化来源不随有界事件队列清理。 */
 interface SourceRecord {
@@ -116,9 +116,9 @@ export class BridgeConversationStore {
     mkdirSync(this.sourcesDirectory, { recursive: true, mode: 0o700 })
   }
   /** 创建执行分区；调用方须已持有既有跨进程会话锁。 */
-  begin(threadId: string, source: BridgeConversationSource, clientMessageId: string, content: string, attachmentNames: readonly string[] = []): BridgeConversationRun {
+  begin(threadId: string, source: BridgeConversationSource, clientMessageId: string, content: string, attachmentNames: readonly string[] = [], attachments: readonly BridgeConversationAttachment[] = []): BridgeConversationRun {
     this.prune()
-    return new BridgeConversationRun(this, threadId, source, clientMessageId, content, attachmentNames)
+    return new BridgeConversationRun(this, threadId, source, clientMessageId, content, attachmentNames, attachments)
   }
   /** 来源单独持久化，不受实时事件容量和保留期限影响。 */
   saveSource(threadId: string, runId: string, source: SourceRecord): void {
@@ -305,10 +305,16 @@ export class BridgeConversationRun {
   private readonly userCreatedAt: string
   /** 带附件的用户消息在实时与持久化事件中用同一展示结构。 */
   private readonly attachmentMessage?: AttachmentMessage
-  constructor(private readonly store: BridgeConversationStore, private readonly threadId: string, private readonly source: BridgeConversationSource, private readonly clientMessageId: string, content: string, attachmentNames: readonly string[]) {
+  constructor(private readonly store: BridgeConversationStore, private readonly threadId: string, private readonly source: BridgeConversationSource, private readonly clientMessageId: string, content: string, attachmentNames: readonly string[], attachments: readonly BridgeConversationAttachment[] = []) {
     this.turn = { id: null, runId: this.runId, channel: source.channel, status: 'inProgress', updatedAt: new Date().toISOString(), canInterrupt: source.channel === 'web' }
     this.userCreatedAt = source.createdAt ?? this.turn.updatedAt
-    if (attachmentNames.length) this.attachmentMessage = { content, attachmentNames: [...attachmentNames] }
+    if (attachmentNames.length) {
+      this.attachmentMessage = {
+        content,
+        attachmentNames: [...attachmentNames],
+        ...(attachments.length ? { attachments: attachments.map(item => ({ ...item })) } : {}),
+      }
+    }
     this.upsert({ id: `client-${clientMessageId}`, turnId: null, role: 'user', kind: 'message', content, createdAt: this.userCreatedAt, status: 'inProgress', source: { ...source }, clientMessageId })
     this.publish({ type: 'turn.status', turn: { ...this.turn } })
     this.catalogChanged()
