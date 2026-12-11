@@ -12,6 +12,12 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { getFilePreviewMime, type FilePreviewKind } from '@/composables/useFilePreview'
 import { useHorizontalSwipe } from '@/composables/useHorizontalSwipe'
 import { formatPreviewFileSize, getPreviewFileFormatLabel, resolvePreviewFileIcon } from '@/lib/filePreviewMeta'
+import {
+    calculateHorizontalVirtualWindow,
+    getThumbnailCenterScrollLeft,
+    getThumbnailItemOffsetPx,
+    getThumbnailSidePaddingPx,
+} from '@/lib/thumbnailVirtualWindow'
 
 /** 全屏文件预览弹层消费的标准文件项（同时支持本地 File 与远端受控 URL）。 */
 export interface FilePreviewItem {
@@ -90,10 +96,16 @@ const defaultLabels: FilePreviewLabels = {
 const downloadUrlLifetimeMs = 30_000
 /** 三槽位轨道中相邻滑块间距（像素），对应 Swiper spaceBetween。 */
 const previewSlideGap = 24
+/** 底部缩略图固定布局宽高（像素，对应 `size-14`）。 */
+const thumbnailSizePx = 56
+/** 相邻底部缩略图固定间距（像素，对应 `gap-3`）。 */
+const thumbnailGapPx = 12
 /** 底部缩略图固定布局宽度与间距之和（56 + 12），纯 transform 缩放避免重排。 */
-const thumbnailStepPx = 68
-/** 底部缩略图固定布局宽度的一半（56 / 2）。 */
-const thumbnailHalfPx = 28
+const thumbnailStepPx = thumbnailSizePx + thumbnailGapPx
+/** 底部虚拟列表在滚动视口尚未测量完成时使用的回退视口宽度（像素）。 */
+const defaultVirtualViewportWidthPx = 1024
+/** 底部虚拟列表开启时视口两侧默认额外预渲染的缓冲项数量。 */
+const defaultThumbnailOverscan = 6
 /** 切页动画结束后等待浏览器空闲前的最小静置防抖时长（毫秒）。 */
 const heavyMediaIdleDelayMs = 100
 /** 主舞台滑行与底部缩略图导航共享的统一动画时长（毫秒）。 */
@@ -101,7 +113,7 @@ const previewTransitionDurationMs = 300
 /** 暗色预览画布上的浮动控制按钮语义样式（严格使用恒定暗色 PG DS auth/white token，不受浅色页面影响）。 */
 const previewControlClass = 'border border-ds-auth-border bg-ds-auth-surface text-ds-auth-text hover:border-ds-text-white/30 hover:bg-ds-text-white/12 hover:text-ds-auth-text'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
     /** 是否打开全屏预览弹层。 */
     open: boolean
     /** 当前预览组内的全部文件项。 */
@@ -110,7 +122,14 @@ const props = defineProps<{
     index: number
     /** 可选的本地化文案覆盖。 */
     labels?: Partial<FilePreviewLabels>
-}>()
+    /** 是否开启底部缩略图导航虚拟列表，大数量文件组可开启以控制 DOM 节点数。 */
+    virtualThumbnail?: boolean
+    /** 开启底部虚拟列表时，视口两侧额外预渲染的缓冲条目数。 */
+    thumbnailOverscan?: number
+}>(), {
+    virtualThumbnail: false,
+    thumbnailOverscan: defaultThumbnailOverscan,
+})
 
 const emit = defineEmits<{
     /** 请求更新打开状态。 */
@@ -178,6 +197,115 @@ const activeThumbnailIndex = computed(() => {
         return Math.min(props.items.length - 1, Math.max(0, props.index + swipeDirection))
     }
     return props.index
+})
+/** 底部虚拟缩略图条当前记录的水平滚动偏移量（像素）。 */
+const virtualScrollLeft = ref(0)
+/** 底部虚拟缩略图条已测量的实际滚动视口宽度（像素）。 */
+const virtualViewportWidth = ref(0)
+
+/**
+ * 获取视口尚未完成 DOM 测量前用于虚拟窗口估算的回退宽度（像素）。
+ * @returns 有效视口估算宽度（像素）。
+ */
+function resolveFallbackViewportWidth(): number {
+    if (typeof window !== 'undefined' && Number.isFinite(window.innerWidth) && window.innerWidth > 0) {
+        return window.innerWidth
+    }
+    return defaultVirtualViewportWidthPx
+}
+
+/** 供底部虚拟窗口使用的有效视口宽度（优先真实测量值，未就绪时使用回退宽度）。 */
+const resolvedVirtualViewportWidth = computed(() => (
+    virtualViewportWidth.value > 0 ? virtualViewportWidth.value : resolveFallbackViewportWidth()
+))
+/** 开启虚拟列表时底部轨道首尾对称留白宽度（像素）。 */
+const virtualSidePaddingPx = computed(() => (
+    getThumbnailSidePaddingPx(resolvedVirtualViewportWidth.value, thumbnailSizePx)
+))
+/** 底部虚拟列表当前的可见窗口与总轨道宽度结果。 */
+const virtualWindow = computed(() => calculateHorizontalVirtualWindow({
+    totalCount: props.items.length,
+    itemSizePx: thumbnailSizePx,
+    gapPx: thumbnailGapPx,
+    sidePaddingPx: virtualSidePaddingPx.value,
+    scrollLeft: virtualScrollLeft.value,
+    viewportWidth: resolvedVirtualViewportWidth.value,
+    overscan: props.thumbnailOverscan,
+}))
+/** 虚拟窗口起始下标（原始值独立派生，避免滚动像素未跨条目时重建列表）。 */
+const virtualStartIndex = computed(() => virtualWindow.value.startIndex)
+/** 虚拟窗口结束下标（原始值独立派生，避免滚动像素未跨条目时重建列表）。 */
+const virtualEndIndex = computed(() => virtualWindow.value.endIndex)
+/** 虚拟模式下轨道容器的显式总宽度样式，确保 ScrollArea 滚动条比例与范围准确。 */
+const virtualTrackStyle = computed(() => (
+    props.virtualThumbnail ? { width: `${virtualWindow.value.totalWidthPx}px` } : undefined
+))
+/** 虚拟模式下当前激活项若落在窗口外，需要固定保留在 DOM 中的下标（未越界时为 -1）。 */
+const pinnedActiveThumbnailIndex = computed(() => {
+    if (!props.virtualThumbnail) return -1
+    const active = activeThumbnailIndex.value
+    if (active < 0 || active >= props.items.length) return -1
+    return active < virtualStartIndex.value || active > virtualEndIndex.value ? active : -1
+})
+
+/** 底部缩略图轨道单项渲染描述。 */
+interface RenderedThumbnailEntry {
+    /** 在完整文件列表中的真实下标。 */
+    readonly index: number
+    /** 对应的文件预览条目。 */
+    readonly item: FilePreviewItem
+    /** 虚拟模式下相对轨道左边界的水平位移（像素）。 */
+    readonly offsetPx: number
+}
+
+/** 实际挂载到底部缩略图轨道的条目集合（关闭虚拟列表时全量渲染，开启时仅渲染窗口内节点）。 */
+const renderedThumbnails = computed<RenderedThumbnailEntry[]>(() => {
+    if (!props.virtualThumbnail) {
+        return props.items.map((item, index) => ({
+            index,
+            item,
+            offsetPx: 0,
+        }))
+    }
+    if (!props.items.length || virtualEndIndex.value < virtualStartIndex.value) return []
+
+    const sidePadding = virtualSidePaddingPx.value
+    const pinned = pinnedActiveThumbnailIndex.value
+    const entries: RenderedThumbnailEntry[] = []
+
+    if (pinned >= 0 && pinned < virtualStartIndex.value) {
+        const pinnedItem = props.items[pinned]
+        if (pinnedItem) {
+            entries.push({
+                index: pinned,
+                item: pinnedItem,
+                offsetPx: getThumbnailItemOffsetPx(pinned, thumbnailStepPx, sidePadding),
+            })
+        }
+    }
+
+    for (let i = virtualStartIndex.value; i <= virtualEndIndex.value; i += 1) {
+        const item = props.items[i]
+        if (!item) continue
+        entries.push({
+            index: i,
+            item,
+            offsetPx: getThumbnailItemOffsetPx(i, thumbnailStepPx, sidePadding),
+        })
+    }
+
+    if (pinned > virtualEndIndex.value) {
+        const pinnedItem = props.items[pinned]
+        if (pinnedItem) {
+            entries.push({
+                index: pinned,
+                item: pinnedItem,
+                offsetPx: getThumbnailItemOffsetPx(pinned, thumbnailStepPx, sidePadding),
+            })
+        }
+    }
+
+    return entries
 })
 
 /** 全屏预览区的触屏/鼠标拖拽与触控板左右滑动手势控制。 */
@@ -462,9 +590,32 @@ function centerThumbnail(animate: boolean): void {
     const viewport = thumbnailStrip.value?.getViewportElement()
     if (!viewport || index < 0) return
 
-    const track = viewport.querySelector<HTMLElement>('[role="group"]')
-    const leftPadding = track ? Number.parseFloat(getComputedStyle(track).paddingLeft) || 0 : 0
-    const targetLeft = Math.max(0, leftPadding + index * thumbnailStepPx + thumbnailHalfPx - viewport.clientWidth / 2)
+    let leftPadding = 0
+    let viewportWidth = viewport.clientWidth
+    if (props.virtualThumbnail) {
+        if (viewport.clientWidth > 0 && viewport.clientWidth !== virtualViewportWidth.value) {
+            virtualViewportWidth.value = viewport.clientWidth
+            void nextTick(() => {
+                if (thumbnailScrollRafId === undefined && props.open && props.virtualThumbnail) {
+                    centerThumbnail(false)
+                }
+            })
+        }
+        viewportWidth = viewport.clientWidth > 0 ? viewport.clientWidth : resolvedVirtualViewportWidth.value
+        leftPadding = getThumbnailSidePaddingPx(viewportWidth, thumbnailSizePx)
+    }
+    else {
+        const track = viewport.querySelector<HTMLElement>('[role="group"]')
+        leftPadding = track ? Number.parseFloat(getComputedStyle(track).paddingLeft) || 0 : 0
+    }
+
+    const targetLeft = getThumbnailCenterScrollLeft(
+        index,
+        thumbnailSizePx,
+        thumbnailGapPx,
+        leftPadding,
+        viewportWidth,
+    )
     const reducedMotion = typeof window !== 'undefined'
       && typeof window.matchMedia === 'function'
       && window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -473,6 +624,7 @@ function centerThumbnail(animate: boolean): void {
     const distance = targetLeft - startLeft
     if (!animate || reducedMotion || previewTransitionDurationMs <= 0 || typeof requestAnimationFrame !== 'function' || Math.abs(distance) < 0.5) {
         viewport.scrollLeft = targetLeft
+        if (props.virtualThumbnail) virtualScrollLeft.value = targetLeft
         return
     }
 
@@ -480,7 +632,9 @@ function centerThumbnail(animate: boolean): void {
     const tick = (now: number) => {
         const elapsed = Math.max(0, now - startTime)
         const progress = Math.min(1, elapsed / previewTransitionDurationMs)
-        viewport.scrollLeft = startLeft + distance * evaluateSwipeEase(progress)
+        const nextLeft = startLeft + distance * evaluateSwipeEase(progress)
+        viewport.scrollLeft = nextLeft
+        if (props.virtualThumbnail) virtualScrollLeft.value = nextLeft
         if (progress < 1) {
             thumbnailScrollRafId = requestAnimationFrame(tick)
         }
@@ -490,6 +644,27 @@ function centerThumbnail(animate: boolean): void {
     }
     thumbnailScrollRafId = requestAnimationFrame(tick)
 }
+
+watch([() => props.open, () => props.virtualThumbnail], ([opened, virtual], [prevOpened, prevVirtual]) => {
+    if (!opened) {
+        virtualViewportWidth.value = 0
+        return
+    }
+    if (!virtual || !props.items.length) return
+    if (prevOpened === true && prevVirtual === true) return
+
+    const anchorIndex = activeThumbnailIndex.value >= 0 ? activeThumbnailIndex.value : props.index
+    const clampedIndex = Math.min(props.items.length - 1, Math.max(0, anchorIndex))
+    const fallbackWidth = resolvedVirtualViewportWidth.value
+    const sidePadding = getThumbnailSidePaddingPx(fallbackWidth, thumbnailSizePx)
+    virtualScrollLeft.value = getThumbnailCenterScrollLeft(
+        clampedIndex,
+        thumbnailSizePx,
+        thumbnailGapPx,
+        sidePadding,
+        fallbackWidth,
+    )
+}, { immediate: true, flush: 'sync' })
 
 watch(activeItem, current => {
     revokeActiveObjectUrl()
@@ -517,6 +692,82 @@ watch([thumbnailStrip, activeThumbnailIndex], ([strip, index], [prevStrip, prevI
     if (!strip || index < 0) return
     const shouldSmooth = Boolean(prevStrip) && prevIndex !== undefined && prevIndex >= 0 && prevIndex !== index
     centerThumbnail(shouldSmooth)
+}, { flush: 'post' })
+
+watch([thumbnailStrip, () => props.virtualThumbnail, () => props.open], ([strip, virtual, opened], [, prevVirtual], onCleanup) => {
+    if (!opened || !strip) return
+    const viewport = strip.getViewportElement()
+    if (!viewport) return
+
+    /** 用户直接操作缩略图轨道时立即中断自动居中补间，避免与手势抢占控制权。 */
+    const handleManualInteract = () => {
+        cancelThumbnailScrollAnimation()
+    }
+    viewport.addEventListener('pointerdown', handleManualInteract, { passive: true })
+    viewport.addEventListener('wheel', handleManualInteract, { passive: true })
+
+    if (!virtual) {
+        if (prevVirtual) {
+            void nextTick(() => {
+                if (props.open && !props.virtualThumbnail) centerThumbnail(false)
+            })
+        }
+        onCleanup(() => {
+            viewport.removeEventListener('pointerdown', handleManualInteract)
+            viewport.removeEventListener('wheel', handleManualInteract)
+        })
+        return
+    }
+
+    /** 同步读取滚动偏移到虚拟窗口状态，确保手动滚轮/拖滚动条实时挂载可见项。 */
+    const handleViewportScroll = () => {
+        virtualScrollLeft.value = viewport.scrollLeft
+    }
+    viewport.addEventListener('scroll', handleViewportScroll, { passive: true })
+
+    /** 仅当测量宽度实际变化时更新视口宽度并重居中，避免初始绑定打断动画。 */
+    const syncViewportWidth = () => {
+        const nextWidth = viewport.clientWidth
+        if (nextWidth > 0 && nextWidth !== virtualViewportWidth.value) {
+            virtualViewportWidth.value = nextWidth
+            void nextTick(() => {
+                if (thumbnailScrollRafId === undefined && props.open && props.virtualThumbnail) {
+                    centerThumbnail(false)
+                }
+            })
+        }
+    }
+
+    let cleanupResize: (() => void) | undefined
+    if (typeof ResizeObserver === 'function') {
+        const resizeObserver = new ResizeObserver(syncViewportWidth)
+        resizeObserver.observe(viewport)
+        cleanupResize = () => resizeObserver.disconnect()
+    }
+    else if (typeof window !== 'undefined') {
+        window.addEventListener('resize', syncViewportWidth, { passive: true })
+        cleanupResize = () => window.removeEventListener('resize', syncViewportWidth)
+    }
+
+    void nextTick(() => {
+        if (thumbnailScrollRafId === undefined && props.open && props.virtualThumbnail) centerThumbnail(false)
+    })
+
+    onCleanup(() => {
+        viewport.removeEventListener('pointerdown', handleManualInteract)
+        viewport.removeEventListener('wheel', handleManualInteract)
+        viewport.removeEventListener('scroll', handleViewportScroll)
+        cleanupResize?.()
+    })
+}, { flush: 'post', immediate: true })
+
+watch(() => props.items.length, () => {
+    if (!props.open) return
+    void nextTick(() => {
+        if (thumbnailScrollRafId === undefined && props.open) {
+            centerThumbnail(false)
+        }
+    })
 }, { flush: 'post' })
 
 watch([previewSwipe.isDragging, previewSwipe.isAnimating], ([dragging, animating]) => {
@@ -777,39 +1028,53 @@ onBeforeUnmount(() => {
                     class="size-full"
                 >
                     <div
-                        class="flex h-[82px] w-max items-center gap-3 px-[calc(50vw-28px)]"
+                        :data-virtual-nav="props.virtualThumbnail ? 'true' : 'false'"
+                        :class="props.virtualThumbnail
+                            ? 'relative h-[82px] shrink-0'
+                            : 'flex h-[82px] w-max items-center gap-3 px-[calc(50vw-28px)]'"
+                        :style="virtualTrackStyle"
                         role="group"
                         :aria-label="resolvedLabels.groupLabel"
                     >
-                        <Button
-                            v-for="(item, itemIndex) in items"
-                            :key="item.id"
-                            type="button"
-                            variant="ghost"
-                            square
-                            class="relative size-14 shrink-0 overflow-hidden rounded-[10px] border-2 bg-ds-auth-surface p-0 text-ds-auth-text transition-[transform,opacity,border-color] ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform hover:bg-ds-text-white/12 motion-reduce:transition-none"
-                            :class="itemIndex === activeThumbnailIndex ? 'z-10 scale-[1.22] border-primary opacity-100 shadow-md' : 'scale-100 border-transparent opacity-65 hover:border-ds-auth-border hover:opacity-95'"
-                            :style="{ transitionDuration: `${previewTransitionDurationMs}ms` }"
-                            :aria-current="itemIndex === activeThumbnailIndex ? 'true' : undefined"
-                            :aria-label="item.name"
-                            :title="item.name"
-                            @click="jumpToPreview(itemIndex)"
+                        <div
+                            v-for="entry in renderedThumbnails"
+                            :key="entry.item.id"
+                            :data-thumbnail-index="entry.index"
+                            :class="[
+                                'flex size-14 shrink-0',
+                                props.virtualThumbnail ? 'absolute top-[13px] left-0' : 'relative',
+                                entry.index === activeThumbnailIndex ? 'z-10' : undefined,
+                            ]"
+                            :style="props.virtualThumbnail ? { transform: `translate3d(${entry.offsetPx}px, 0, 0)` } : undefined"
                         >
-                            <Icon
-                                :name="resolvePreviewFileIcon(item.name, item.kind)"
-                                class="size-5"
-                                aria-hidden="true"
-                            />
-                            <img
-                                v-if="item.thumbnailUrl || (item.kind === 'image' && item.url)"
-                                :src="item.thumbnailUrl || item.url"
-                                alt=""
-                                class="absolute inset-0 size-full bg-ds-auth-bg object-cover"
-                                loading="lazy"
-                                draggable="false"
-                                @error="($event.currentTarget as HTMLImageElement).style.visibility = 'hidden'"
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                square
+                                class="relative size-14 shrink-0 overflow-hidden rounded-[10px] border-2 bg-ds-auth-surface p-0 text-ds-auth-text transition-[transform,opacity,border-color] ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform hover:bg-ds-text-white/12 motion-reduce:transition-none"
+                                :class="entry.index === activeThumbnailIndex ? 'z-10 scale-[1.22] border-primary opacity-100 shadow-md' : 'scale-100 border-transparent opacity-65 hover:border-ds-auth-border hover:opacity-95'"
+                                :style="{ transitionDuration: `${previewTransitionDurationMs}ms` }"
+                                :aria-current="entry.index === activeThumbnailIndex ? 'true' : undefined"
+                                :aria-label="entry.item.name"
+                                :title="entry.item.name"
+                                @click="jumpToPreview(entry.index)"
                             >
-                        </Button>
+                                <Icon
+                                    :name="resolvePreviewFileIcon(entry.item.name, entry.item.kind)"
+                                    class="size-5"
+                                    aria-hidden="true"
+                                />
+                                <img
+                                    v-if="entry.item.thumbnailUrl || (entry.item.kind === 'image' && entry.item.url)"
+                                    :src="entry.item.thumbnailUrl || entry.item.url"
+                                    alt=""
+                                    class="absolute inset-0 size-full bg-ds-auth-bg object-cover"
+                                    loading="lazy"
+                                    draggable="false"
+                                    @error="($event.currentTarget as HTMLImageElement).style.visibility = 'hidden'"
+                                >
+                            </Button>
+                        </div>
                     </div>
                 </ScrollArea>
             </div>

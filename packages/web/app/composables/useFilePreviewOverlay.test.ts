@@ -1,4 +1,4 @@
-import { effectScope } from 'vue'
+import { effectScope, ref, type VNode } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FilePreviewItem } from '@/components/common/file-preview/index.vue'
 import { mountComponent } from '@/utils/componentMount'
@@ -80,5 +80,40 @@ describe('useFilePreviewOverlay', () => {
         expect(handle.isOpen()).toBe(false)
         expect(onAnimatingChange).toHaveBeenCalledWith(false)
         expect(unmount).toHaveBeenCalledOnce()
+    })
+
+    it('forwards static and reactive virtualThumbnail and thumbnailOverscan props to FilePreview', () => {
+        const unmount = vi.fn()
+        vi.mocked(mountComponent).mockReturnValue({
+            instance: null,
+            container: {} as HTMLElement,
+            unmount,
+        })
+
+        const virtualThumbnail = ref(false)
+        const thumbnailOverscan = ref<number | undefined>(8)
+        const overlay = useFilePreviewOverlay()
+        overlay.open({
+            items: createSampleItems(),
+            virtualThumbnail,
+            thumbnailOverscan,
+        })
+
+        /** 断言传入 mountComponent 的宿主定义并在测试中提取其渲染函数返回值。 */
+        const hostDef = vi.mocked(mountComponent).mock.calls[0]?.[0] as {
+            setup?: () => () => VNode | null
+        } | undefined
+        const renderHost = hostDef?.setup?.()
+        expect(typeof renderHost).toBe('function')
+
+        const firstVnode = renderHost?.()
+        expect(firstVnode?.props?.virtualThumbnail).toBe(false)
+        expect(firstVnode?.props?.thumbnailOverscan).toBe(8)
+
+        virtualThumbnail.value = true
+        thumbnailOverscan.value = 10
+        const updatedVnode = renderHost?.()
+        expect(updatedVnode?.props?.virtualThumbnail).toBe(true)
+        expect(updatedVnode?.props?.thumbnailOverscan).toBe(10)
     })
 })

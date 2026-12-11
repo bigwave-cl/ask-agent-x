@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { FilePreviewItem } from '@/components/common/file-preview/index.vue'
 import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/switch'
 import { getFilePreviewKind, useFilePreview } from '@/composables/useFilePreview'
 import { useFilePreviewOverlay } from '@/composables/useFilePreviewOverlay'
 import { useVideoThumbnailQueue } from '@/composables/useVideoThumbnailQueue'
@@ -36,6 +37,10 @@ let nextFileId = 0
 const thumbnailAbortControllers = new Map<number, AbortController>()
 /** 可供快速切换的视频裁切最大并发数选项。 */
 const concurrencyPresets = [1, 2, 3, 4, 6] as const
+/** 批量示例一次生成的文件总数，用于验证底部缩略图虚拟列表能力。 */
+const bulkSampleCount = 200
+/** 是否开启全屏预览底部缩略图虚拟列表。 */
+const virtualThumbnail = ref(false)
 /** 独立下载入口。 */
 const { download } = useFilePreview()
 /** 基于 componentMount 按需动态挂载的全屏文件预览弹层入口。 */
@@ -67,7 +72,7 @@ const usageCode = [
     'const previewOverlay = useFilePreviewOverlay() // 基于 componentMount 动态按需挂载',
     'const thumbnailQueue = useVideoThumbnailQueue({ maxConcurrency: 3 })',
     'const coverBlob = await thumbnailQueue.enqueue(videoFile) // Worker 异步裁切封面',
-    'previewOverlay.open({ items, startIndex }) // 打开全屏滑动预览（关闭后自动卸载）',
+    'previewOverlay.open({ items, startIndex, virtualThumbnail: true }) // 数量较大时可开启底部导航虚拟列表',
 ].join('\n')
 
 /** 为指定列表项记录生成的封面对象 URL，并在替换时释放旧地址。 */
@@ -127,14 +132,75 @@ function prepareItemThumbnails(added: readonly DemoPreviewFileItem[]): void {
     }
 }
 
+/**
+ * 将本地 File 数组追加至示例列表，并统一触发缩略图与视频封面队列预处理。
+ * @param incoming 新增的本地文件列表。
+ */
+function appendFiles(incoming: readonly File[]): void {
+    if (!incoming.length) return
+    const selected = incoming.map(file => ({
+        id: ++nextFileId,
+        file,
+        kind: getFilePreviewKind(file),
+    }))
+    files.value = [...files.value, ...selected]
+    prepareItemThumbnails(selected)
+}
+
+/**
+ * 构造带序号标识的轻量示例 SVG 图片文件，便于在虚拟列表中识别每项位置。
+ * @param serial 1 起始的显示序号。
+ * @param label 三位补零标签。
+ * @returns 轻量 SVG 本地文件对象。
+ */
+function createNumberedSampleImageFile(serial: number, label: string): File {
+    const hue = (serial * 37) % 360
+    const svg = [
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200">',
+        `<rect width="320" height="200" rx="20" fill="hsl(${hue} 58% 24%)"/>`,
+        `<circle cx="268" cy="48" r="28" fill="hsl(${(hue + 48) % 360} 75% 60% / 0.35)"/>`,
+        `<text x="160" y="112" text-anchor="middle" font-family="ui-monospace, monospace" font-size="44" font-weight="700" fill="#ffffff">#${label}</text>`,
+        '</svg>',
+    ].join('')
+    return new File([svg], `sample-${label}.svg`, { type: 'image/svg+xml' })
+}
+
+/**
+ * 一键生成 200 个混合示例文件并默认开启底部缩略图虚拟列表，便于验证大数量预览。
+ * @param count 生成的示例文件数量，默认 200。
+ */
+function populateBulkSampleFiles(count = bulkSampleCount): void {
+    const startOffset = files.value.length
+    const ordinaryFormats = [
+        { ext: 'md', mime: 'text/markdown', body: (label: string) => `# 示例文档 #${label}\n\n用于验证大量文件组下的底部导航虚拟列表能力。\n` },
+        { ext: 'json', mime: 'application/json', body: (label: string) => `{\n  "index": "${label}",\n  "virtualThumbnail": true\n}\n` },
+        { ext: 'pdf', mime: 'application/pdf', body: (label: string) => `%PDF-1.4\n% Sample document #${label}\n` },
+        { ext: 'txt', mime: 'text/plain', body: (label: string) => `纯文本示例文件 #${label}\n` },
+    ] as const
+
+    const generated: File[] = []
+    for (let i = 1; i <= count; i += 1) {
+        const serial = startOffset + i
+        const label = String(serial).padStart(3, '0')
+        if (i % 4 === 0) {
+            const spec = ordinaryFormats[Math.floor(i / 4) % ordinaryFormats.length]!
+            generated.push(new File([spec.body(label)], `doc-${label}.${spec.ext}`, { type: spec.mime }))
+        }
+        else {
+            generated.push(createNumberedSampleImageFile(serial, label))
+        }
+    }
+
+    virtualThumbnail.value = true
+    appendFiles(generated)
+}
+
 /** 保存用户本次选择的本地文件，并异步触发视频封面裁切。 */
 function selectFiles(event: Event): void {
     const target = event.currentTarget as HTMLInputElement
-    const selected = Array.from(target.files ?? [], file => ({ id: ++nextFileId, file, kind: getFilePreviewKind(file) }))
+    const incoming = Array.from(target.files ?? [])
     target.value = ''
-    if (!selected.length) return
-    files.value = [...files.value, ...selected]
-    prepareItemThumbnails(selected)
+    appendFiles(incoming)
 }
 
 /** 移除单个列表文件，并取消其未完成的封面裁切任务。 */
@@ -163,6 +229,7 @@ function openPreview(index: number, event: MouseEvent): void {
     previewOverlay.open({
         items: previewItems,
         startIndex: index,
+        virtualThumbnail,
         trigger: event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined,
         onAnimatingChange: animating => {
             if (animating) videoThumbnailQueue.pause()
@@ -223,6 +290,14 @@ onBeforeUnmount(() => {
                     </Button>
                     <Button
                         type="button"
+                        variant="outline"
+                        :size="36"
+                        @click="populateBulkSampleFiles()"
+                    >
+                        生成 {{ bulkSampleCount }} 项示例
+                    </Button>
+                    <Button
+                        type="button"
                         variant="ghost"
                         :size="36"
                         :disabled="!files.length"
@@ -230,6 +305,14 @@ onBeforeUnmount(() => {
                     >
                         清空
                     </Button>
+                    <label class="flex cursor-pointer items-center gap-2 rounded-xl border bg-card/70 px-3 py-1.5 text-xs text-muted-foreground">
+                        <span>底部导航虚拟列表</span>
+                        <Switch
+                            v-model="virtualThumbnail"
+                            size="sm"
+                            aria-label="底部导航虚拟列表"
+                        />
+                    </label>
                     <span
                         class="text-xs text-muted-foreground"
                         aria-live="polite"
@@ -267,7 +350,7 @@ onBeforeUnmount(() => {
 
             <ul
                 v-if="files.length"
-                class="grid gap-2"
+                class="grid max-h-[420px] gap-2 overflow-y-auto pr-1"
                 aria-label="附件"
             >
                 <li

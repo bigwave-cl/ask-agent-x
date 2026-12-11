@@ -22,6 +22,10 @@ export interface OpenFilePreviewOverlayOptions {
     readonly labels?: MaybeRefOrGetter<Partial<FilePreviewLabels> | undefined>
     /** 触发打开的按钮元素，弹层关闭后归还键盘焦点。 */
     readonly trigger?: HTMLElement
+    /** 是否开启底部缩略图导航虚拟列表，大数量文件组建议开启，支持响应式传入。 */
+    readonly virtualThumbnail?: MaybeRefOrGetter<boolean | undefined>
+    /** 开启底部虚拟列表时视口两侧额外预渲染的缓冲项数量，支持响应式传入。 */
+    readonly thumbnailOverscan?: MaybeRefOrGetter<number | undefined>
     /** 滑动或切页动画进行状态回调，供调用方暂停/恢复后台重任务。 */
     readonly onAnimatingChange?: (animating: boolean) => void
     /** 下载失败回调。 */
@@ -107,6 +111,8 @@ function getOrCreatePreviewPresenter(nuxtApp: ReturnType<typeof useNuxtApp>) {
                     if (!current) return null
                     const items = toValue(current.options.items)
                     const labels = toValue(current.options.labels)
+                    const virtualThumbnail = toValue(current.options.virtualThumbnail) ?? false
+                    const thumbnailOverscan = toValue(current.options.thumbnailOverscan)
                     const clampedIndex = items.length > 0
                         ? Math.min(items.length - 1, Math.max(0, activeIndex.value))
                         : 0
@@ -116,6 +122,8 @@ function getOrCreatePreviewPresenter(nuxtApp: ReturnType<typeof useNuxtApp>) {
                         items,
                         index: clampedIndex,
                         labels,
+                        virtualThumbnail,
+                        thumbnailOverscan,
                         'onUpdate:open': (nextOpen: boolean) => {
                             if (session.value !== current) return
                             isOpen.value = nextOpen
