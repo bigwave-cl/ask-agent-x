@@ -1,10 +1,19 @@
 <script setup lang="ts">
 import Button from '@/components/ui/button/Button.vue'
+import type { FilePreviewItem } from '@/components/common/file-preview/index.vue'
+import { resolvePreviewFileIcon } from '@/lib/filePreviewMeta'
 import { usePasteFiles } from '@/utils/paste'
+import { bridgeAgentPreviewKey } from '../../core/types'
 import { useProvidedAgentCore } from '../../core/useAgentCore'
 
 /** 输入草稿与提交动作统一由 Core 持有。 */
 const { draft, submitting, canStop, canSend, canCompose, connection, attachments, acceptFiles, addFiles, removeFile, send, interrupt } = useProvidedAgentCore()
+/** 上传区与消息区共享的预览弹层与视频裁切队列。 */
+const previewContext = inject(bridgeAgentPreviewKey, null)
+/** 已为草稿视频生成的异步封面对象 URL，按附件 ID 索引。 */
+const videoThumbnailsById = shallowRef<Record<string, string>>({})
+/** 每个草稿视频对应的封面裁切取消控制器。 */
+const thumbnailAbortControllers = new Map<string, AbortController>()
 /** 页面只传入展示上下文。 */
 defineProps<{ /** 当前绑定为只读时显示提示。 */ readOnly: boolean }>()
 /** DOM 输入及输入法状态。 */
@@ -34,11 +43,77 @@ function keydown(event: KeyboardEvent) {
         if (canSend.value) send()
     }
 }
+/** 取消并释放已移除视频附件的封面裁切任务及对象 URL。 */
+function releaseVideoThumbnail(id: string): void {
+    const controller = thumbnailAbortControllers.get(id)
+    if (controller) {
+        controller.abort()
+        thumbnailAbortControllers.delete(id)
+    }
+    const url = videoThumbnailsById.value[id]
+    if (!url) return
+    URL.revokeObjectURL(url)
+    const { [id]: _, ...rest } = videoThumbnailsById.value
+    videoThumbnailsById.value = rest
+}
+
+/** 同步草稿视频附件的异步封面裁切任务。 */
+watch(attachments, list => {
+    const activeIds = new Set(list.map(item => item.id))
+    for (const existingId of Array.from(thumbnailAbortControllers.keys())) {
+        if (!activeIds.has(existingId)) releaseVideoThumbnail(existingId)
+    }
+    for (const existingId of Object.keys(videoThumbnailsById.value)) {
+        if (!activeIds.has(existingId)) releaseVideoThumbnail(existingId)
+    }
+
+    if (!previewContext) return
+    for (const entry of list) {
+        if (entry.kind !== 'video') continue
+        if (videoThumbnailsById.value[entry.id] || thumbnailAbortControllers.has(entry.id)) continue
+
+        const controller = new AbortController()
+        thumbnailAbortControllers.set(entry.id, controller)
+        void previewContext.videoThumbnailQueue.enqueue(entry.file, { signal: controller.signal }).then(blob => {
+            if (thumbnailAbortControllers.get(entry.id) === controller) {
+                thumbnailAbortControllers.delete(entry.id)
+            }
+            if (!blob || controller.signal.aborted) return
+            if (!attachments.value.some(item => item.id === entry.id)) return
+            const previous = videoThumbnailsById.value[entry.id]
+            if (previous) URL.revokeObjectURL(previous)
+            videoThumbnailsById.value = { ...videoThumbnailsById.value, [entry.id]: URL.createObjectURL(blob) }
+        })
+    }
+}, { immediate: true })
+
+/** 派生当前草稿附件组快照，已打开弹层期间视频封面异步生成也会实时更新。 */
+const previewAttachmentItems = computed<FilePreviewItem[]>(() => attachments.value.map(entry => ({
+    id: entry.id,
+    name: entry.name,
+    kind: entry.kind,
+    size: entry.file.size,
+    file: entry.file,
+    thumbnailUrl: entry.previewUrl ?? videoThumbnailsById.value[entry.id],
+})))
+
+/** 动态挂载打开当前草稿附件组的全屏预览弹层。 */
+function openAttachmentPreview(index: number, event: MouseEvent): void {
+    if (!previewContext || !attachments.value.length) return
+    previewContext.openPreview(previewAttachmentItems, index, event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined)
+}
+
 watch(draft, () => { void nextTick(resize) })
 watch([input, canCompose], ([textarea, enabled], _, onCleanup) => {
     if (textarea && enabled) onCleanup(usePasteFiles(textarea, addFiles).destroy)
 })
 onMounted(resize)
+onBeforeUnmount(() => {
+    for (const controller of thumbnailAbortControllers.values()) controller.abort()
+    thumbnailAbortControllers.clear()
+    for (const url of Object.values(videoThumbnailsById.value)) URL.revokeObjectURL(url)
+    videoThumbnailsById.value = {}
+})
 defineExpose({ focus: () => input.value?.focus() })
 </script>
 
@@ -65,22 +140,32 @@ defineExpose({ focus: () => input.value?.focus() })
                     :aria-label="t('bridge.conversation.attachments.list')"
                 >
                     <li
-                        v-for="attachment in attachments"
+                        v-for="(attachment, index) in attachments"
                         :key="attachment.id"
                         class="group relative size-12 shrink-0 overflow-hidden rounded-ds-8 border border-border/70 bg-muted/70"
                         :title="attachment.name"
                     >
-                        <img
-                            v-if="attachment.previewUrl"
-                            :src="attachment.previewUrl"
-                            :alt="attachment.name"
-                            class="size-full rounded-[inherit] object-cover"
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            square
+                            class="relative size-full overflow-hidden rounded-[inherit] p-0"
+                            :aria-label="t('bridge.conversation.attachments.preview.open', { name: attachment.name })"
+                            @click="openAttachmentPreview(index, $event)"
                         >
-                        <Icon
-                            v-else
-                            name="askx-objects:file"
-                            class="absolute left-1/2 top-1/2 size-4 -translate-x-1/2 -translate-y-1/2 text-muted-foreground"
-                        />
+                            <img
+                                v-if="attachment.previewUrl || videoThumbnailsById[attachment.id]"
+                                :src="attachment.previewUrl || videoThumbnailsById[attachment.id]"
+                                :alt="attachment.name"
+                                class="size-full rounded-[inherit] object-cover"
+                            >
+                            <Icon
+                                v-else
+                                :name="resolvePreviewFileIcon(attachment.name, attachment.kind)"
+                                class="size-4 text-muted-foreground"
+                                aria-hidden="true"
+                            />
+                        </Button>
                         <Button
                             type="button"
                             variant="ghost"
@@ -88,7 +173,7 @@ defineExpose({ focus: () => input.value?.focus() })
                             square
                             class="absolute right-0 top-0 size-4 min-h-4 rounded-full bg-foreground/70 p-0 text-background opacity-70 transition-opacity hover:bg-foreground sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100"
                             :aria-label="t('bridge.conversation.attachments.remove', { name: attachment.name })"
-                            @click="removeFile(attachment.id)"
+                            @click.stop="removeFile(attachment.id)"
                         >
                             <Icon
                                 name="askx-actions:close"

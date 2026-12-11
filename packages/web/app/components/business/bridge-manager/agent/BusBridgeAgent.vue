@@ -1,8 +1,13 @@
 <script setup lang="ts">
+import type { MaybeRefOrGetter } from 'vue'
 import { useEventListener } from '@vueuse/core'
+import type { FilePreviewItem, FilePreviewLabels } from '@/components/common/file-preview/index.vue'
+import { useFilePreviewOverlay } from '@/composables/useFilePreviewOverlay'
+import { useVideoThumbnailQueue } from '@/composables/useVideoThumbnailQueue'
 import BusBridgeConversationHeader from './components/header/AgentHeader.vue'
 import BusBridgeMessageList from './components/messages/AgentMessageList.vue'
 import BusBridgeComposer from './components/composer/AgentPromptBar.vue'
+import { bridgeAgentPreviewKey } from './core/types'
 import { useProvidedAgentCore } from './core/useAgentCore'
 
 /** Agent 容器只接收导航展示上下文。 */
@@ -18,6 +23,49 @@ defineExpose({ focus: () => composer.value?.focus() })
 const { addFiles, canCompose } = useProvidedAgentCore()
 /** 附件提示的翻译入口。 */
 const { t } = useI18n()
+/** 统一提示入口。 */
+const toast = useToast()
+/** 基于 componentMount 动态挂载的预览弹层入口（模板中不静态挂载弹层）。 */
+const previewOverlay = useFilePreviewOverlay()
+/** 上传区与消息区共享的视频封面异步裁切队列（默认 3 并发）。 */
+const videoThumbnailQueue = useVideoThumbnailQueue({ maxConcurrency: 3 })
+/** 随语言切换更新的全屏预览弹窗文案。 */
+const previewLabels = computed<FilePreviewLabels>(() => ({
+    description: t('bridge.conversation.attachments.preview.description'),
+    downloadOriginal: t('bridge.conversation.attachments.preview.downloadOriginal'),
+    downloadFile: t('bridge.conversation.attachments.preview.downloadFile'),
+    close: t('bridge.conversation.attachments.preview.close'),
+    prev: t('bridge.conversation.attachments.preview.prev'),
+    next: t('bridge.conversation.attachments.preview.next'),
+    groupLabel: t('bridge.conversation.attachments.preview.groupLabel'),
+    fileCardLabel: t('bridge.conversation.attachments.preview.fileCardLabel'),
+    mediaError: t('bridge.conversation.attachments.preview.mediaError'),
+    unsupportedFileHint: t('bridge.conversation.attachments.preview.unsupportedFileHint'),
+    unavailableFileHint: t('bridge.conversation.attachments.preview.unavailableFileHint'),
+    audioPlay: t('bridge.conversation.attachments.preview.audioPlay'),
+    audioPause: t('bridge.conversation.attachments.preview.audioPause'),
+    audioSeek: t('bridge.conversation.attachments.preview.audioSeek'),
+    audioError: t('bridge.conversation.attachments.preview.audioError'),
+}))
+
+/** 以指定文件组与起点按需动态挂载并打开全屏预览弹层。 */
+function openPreview(items: MaybeRefOrGetter<readonly FilePreviewItem[]>, index: number, trigger?: HTMLElement): void {
+    previewOverlay.open({
+        items,
+        startIndex: index,
+        labels: previewLabels,
+        trigger,
+        onAnimatingChange: animating => {
+            if (animating) videoThumbnailQueue.pause()
+            else videoThumbnailQueue.resume()
+        },
+        onDownloadError: item => {
+            toast.error(t('bridge.conversation.attachments.preview.downloadFailed', { name: item.name }))
+        },
+    })
+}
+
+provide(bridgeAgentPreviewKey, { openPreview, videoThumbnailQueue })
 /** 记录嵌套子元素的进入次数，跨子元素移动时保持拖放提示。 */
 const dragDepth = ref(0)
 

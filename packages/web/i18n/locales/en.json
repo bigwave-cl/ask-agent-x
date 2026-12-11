@@ -1045,7 +1045,26 @@
         "duration": "{name} exceeds the duration limit.",
         "fps": "The average video frame rate of {name} exceeds the limit.",
         "metadata": "Could not read the required media information for {name}.",
-        "failed": "Could not upload {name}. Try sending again."
+        "failed": "Could not upload {name}. Try sending again.",
+        "preview": {
+          "open": "Preview {name}",
+          "description": "Use the left and right arrow keys or swipe horizontally to switch files, and press Escape to close.",
+          "downloadOriginal": "Download original file",
+          "downloadFile": "Download file",
+          "downloadFailed": "Could not download {name}.",
+          "close": "Close preview",
+          "prev": "Previous file",
+          "next": "Next file",
+          "groupLabel": "Files in group",
+          "fileCardLabel": "File preview card",
+          "mediaError": "The browser cannot preview this file.",
+          "unsupportedFileHint": "Online preview is not available for this format. Download to view it.",
+          "unavailableFileHint": "Only the filename was saved for this historical attachment, so it cannot be viewed or downloaded.",
+          "audioPlay": "Play audio",
+          "audioPause": "Pause audio",
+          "audioSeek": "Audio progress",
+          "audioError": "This audio file cannot be played."
+        }
       },
       "reasoning": "Analysis",
       "turnElapsed": "Elapsed {elapsed}",

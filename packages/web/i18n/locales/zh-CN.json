@@ -1045,7 +1045,26 @@
         "duration": "{name} 的时长超过上限。",
         "fps": "{name} 的视频平均帧率超过上限。",
         "metadata": "无法读取 {name} 所需的媒体信息。",
-        "failed": "无法上传 {name}，请重试发送。"
+        "failed": "无法上传 {name}，请重试发送。",
+        "preview": {
+          "open": "预览 {name}",
+          "description": "使用左右方向键或左右滑动切换文件，按 Escape 关闭预览。",
+          "downloadOriginal": "下载原文件",
+          "downloadFile": "下载文件",
+          "downloadFailed": "无法下载 {name}。",
+          "close": "关闭预览",
+          "prev": "上一个文件",
+          "next": "下一个文件",
+          "groupLabel": "组内文件",
+          "fileCardLabel": "文件预览卡片",
+          "mediaError": "浏览器无法预览此文件。",
+          "unsupportedFileHint": "暂不支持在线预览此格式，请下载后查看。",
+          "unavailableFileHint": "该历史附件仅保留了文件名记录，暂不支持在线查看或下载。",
+          "audioPlay": "播放音频",
+          "audioPause": "暂停音频",
+          "audioSeek": "音频进度",
+          "audioError": "此音频无法播放。"
+        }
       },
       "reasoning": "分析过程",
       "turnElapsed": "用时 {elapsed}",

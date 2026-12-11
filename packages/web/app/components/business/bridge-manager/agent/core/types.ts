@@ -1,6 +1,8 @@
 import type { InjectionKey, Ref } from 'vue'
 import type { BridgeConversationItem, BridgeConversationTurn } from '@askx/module-feishu-bridge/conversation-contract'
+import type { FilePreviewItem } from '@/components/common/file-preview/index.vue'
 import type { UploadFileEntry } from '../../../../../composables/useUploadFile'
+import type { useVideoThumbnailQueue } from '../../../../../composables/useVideoThumbnailQueue'
 
 /** 群组与项目共同确定当前会话的导航上下文。 */
 export interface BridgeAgentContext {
@@ -50,6 +52,8 @@ export interface BridgeAgentHistory {
 export interface BridgeAgentCore {
     /** 导航层持有的当前线程身份。 */
     threadId: Readonly<Ref<string>>
+    /** 当前群组与项目上下文。 */
+    context: Readonly<Ref<BridgeAgentContext>>
     /** 消息与分页的唯一领域入口。 */
     historyHub: BridgeAgentHistory
     /** 可继续编辑的输入草稿。 */
@@ -82,6 +86,17 @@ export interface BridgeAgentCore {
 
 /** 单页面 Agent 的注入键，禁止模块级共享可变会话实例。 */
 export const bridgeAgentCoreKey: InjectionKey<BridgeAgentCore> = Symbol('BridgeAgentCore')
+
+/** 上传区与消息区共享的唯一文件预览动态打开入口与视频裁切队列上下文。 */
+export interface BridgeAgentPreviewContext {
+    /** 以指定索引按需动态挂载打开一组文件的全屏预览弹层。 */
+    openPreview: (items: import('vue').MaybeRefOrGetter<readonly FilePreviewItem[]>, index: number, trigger?: HTMLElement) => void
+    /** 共享的视频封面异步裁切队列（默认 3 并发）。 */
+    videoThumbnailQueue: ReturnType<typeof useVideoThumbnailQueue>
+}
+
+/** 单页面 Agent 预览弹层的注入键。 */
+export const bridgeAgentPreviewKey: InjectionKey<BridgeAgentPreviewContext> = Symbol('BridgeAgentPreview')
 
 /** 消息异步内容或折叠完成后的布局通知。 */
 export interface MessageRenderCompletePayload {

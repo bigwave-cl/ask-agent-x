@@ -199,7 +199,28 @@ export function useAgentCore(options: BridgeAgentOptions): BridgeAgentCore {
                 draft.value = ''
                 consumedDraft = true
             }
-            historyHub.addPending(owner, { id: `client-${clientMessageId}`, clientMessageId, turnId: null, role: 'user', kind: 'message', content, ...(uploaded.length ? { attachmentNames: uploaded.map(file => file.name) } : {}), status: 'inProgress', createdAt: new Date().toISOString(), source: { channel: 'web', senderName: 'Web', ...context } })
+            historyHub.addPending(owner, {
+                id: `client-${clientMessageId}`,
+                clientMessageId,
+                turnId: null,
+                role: 'user',
+                kind: 'message',
+                content,
+                ...(uploaded.length
+                    ? {
+                        attachmentNames: uploaded.map(file => file.name),
+                        attachments: uploaded.map((file, index) => ({
+                            id: file.id,
+                            name: file.name,
+                            kind: files[index]?.kind ?? getBridgeAttachmentKind(file.name),
+                            ...(files[index] ? { size: files[index].file.size } : {}),
+                        })),
+                    }
+                    : {}),
+                status: 'inProgress',
+                createdAt: new Date().toISOString(),
+                source: { channel: 'web', senderName: 'Web', ...context },
+            })
             /** 保留 HTTP 等待期间到达的实时更新。 */
             const checkpoint = owner.checkpoint()
             /** 执行请求接受后的标准快照。 */
@@ -235,7 +256,7 @@ export function useAgentCore(options: BridgeAgentOptions): BridgeAgentCore {
         catch (error) { if (!disposed && current === generation) showError(error) }
     }
     onScopeDispose(() => { disposed = true; generation++; submission++; source?.close(); historyHub.dispose(); if (catalogTimer) clearTimeout(catalogTimer) })
-    return { threadId: options.threadId, historyHub: historyHub.history, draft, attachments: uploads.entries, acceptFiles: uploads.accept, addFiles, removeFile: uploads.remove, canSend, submitting: computed(() => submitting.value), running, canStop, canCompose: options.canCompose, connection: computed(() => connection.value), send, interrupt }
+    return { threadId: options.threadId, context: options.context, historyHub: historyHub.history, draft, attachments: uploads.entries, acceptFiles: uploads.accept, addFiles, removeFile: uploads.remove, canSend, submitting: computed(() => submitting.value), running, canStop, canCompose: options.canCompose, connection: computed(() => connection.value), send, interrupt }
 }
 
 /** 提供当前页面唯一 Agent Core。 */
