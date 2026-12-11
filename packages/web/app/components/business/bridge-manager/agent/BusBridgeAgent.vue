@@ -54,6 +54,7 @@ function openPreview(items: MaybeRefOrGetter<readonly FilePreviewItem[]>, index:
         items,
         startIndex: index,
         labels: previewLabels,
+        virtualThumbnail: true,
         trigger,
         onAnimatingChange: animating => {
             if (animating) videoThumbnailQueue.pause()
