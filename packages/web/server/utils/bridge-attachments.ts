@@ -15,7 +15,7 @@ const safeExtension = /^[a-z0-9]{1,16}$/
 const partialContent = 'content.upload'
 /** 最终内容就位前保存的清单，供失败回收定位内容文件。 */
 const pendingManifest = 'manifest.pending.json'
-/** 附件记录只保存服务端确认的展示名称、类型及归属。 */
+/** 附件记录只保存服务端确认的展示名称、类型、大小及归属。 */
 const manifestSchema = z.object({
     /** 附件展示名称。 */
     name: z.string(),
@@ -23,9 +23,56 @@ const manifestSchema = z.object({
     format: z.enum(['png', 'jpg', 'webp', 'txt', 'file']),
     /** 通用文件存储所用的受控扩展名。 */
     extension: z.string().regex(safeExtension).optional(),
+    /** 附件字节数，兼容早期未记录大小的清单。 */
+    size: z.number().int().nonnegative().optional(),
     /** 群组、项目和会话的组合身份。 */
     scope: z.string(),
 })
+/** 在线预览和下载返回的常见安全 MIME 映射。 */
+const previewMimeByExtension: Readonly<Record<string, string>> = {
+    png: 'image/png',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    webp: 'image/webp',
+    gif: 'image/gif',
+    avif: 'image/avif',
+    bmp: 'image/bmp',
+    ico: 'image/x-icon',
+    svg: 'image/svg+xml',
+    apng: 'image/apng',
+    mp4: 'video/mp4',
+    m4v: 'video/mp4',
+    mov: 'video/quicktime',
+    webm: 'video/webm',
+    mpeg: 'video/mpeg',
+    mpg: 'video/mpeg',
+    ogv: 'video/ogg',
+    mp3: 'audio/mpeg',
+    wav: 'audio/wav',
+    m4a: 'audio/mp4',
+    aac: 'audio/aac',
+    flac: 'audio/flac',
+    ogg: 'audio/ogg',
+    oga: 'audio/ogg',
+    opus: 'audio/ogg',
+    weba: 'audio/webm',
+    pdf: 'application/pdf',
+    md: 'text/markdown; charset=utf-8',
+    txt: 'text/plain; charset=utf-8',
+    json: 'application/json; charset=utf-8',
+}
+
+/** 服务端已校验且可供安全流式读取的附件句柄元数据。 */
+export interface OpenedBridgeAttachment {
+    /** 附件原始展示名称。 */
+    readonly name: string
+    /** 文件实际字节大小。 */
+    readonly size: number
+    /** 供浏览器预览或下载的 MIME 类型。 */
+    readonly contentType: string
+    /** 禁止符号链接打开的只读文件句柄，由调用方负责关闭。 */
+    readonly handle: FileHandle
+}
 /** 附件存储格式，兼容早期图片与文本记录。 */
 type AttachmentFormat = z.infer<typeof manifestSchema>['format']
 /** 以内容识别的本机图片格式。 */
@@ -214,7 +261,7 @@ export async function saveBridgeAttachment(stateDir: string, scope: BridgeAttach
         contentName = attachmentContentName(format, storedExtension)
         /** 内容就位后才原子提交最终清单。 */
         const prepared = join(directory, pendingManifest)
-        await writeFile(prepared, JSON.stringify({ name, format, extension: storedExtension, scope: attachmentScope(scope) }), { mode: 0o600, flag: 'wx' })
+        await writeFile(prepared, JSON.stringify({ name, format, extension: storedExtension, size, scope: attachmentScope(scope) }), { mode: 0o600, flag: 'wx' })
         await rename(path, join(directory, contentName))
         await rename(prepared, join(directory, 'manifest.json'))
     }
@@ -246,16 +293,18 @@ export async function resolveBridgeAttachments(stateDir: string, scope: BridgeAt
             if (manifest.scope !== expectedScope) throw new Error('Invalid attachment scope')
             /** 路径仅由内部目录和已校验后缀构造。 */
             const path = join(directory, attachmentContentName(manifest.format, manifest.extension))
-            if (!(await lstat(path)).isFile()) throw new Error('Invalid attachment file')
+            const fileStat = await lstat(path)
+            if (!fileStat.isFile()) throw new Error('Invalid attachment file')
             if (!submitted) {
                 /** 发起轮次前续期，避免同批上传清理仍在使用的附件。 */
                 const now = new Date()
                 await utimes(directory, now, now)
             }
-            /** 内联短文本，其他格式提供服务端路径。 */
+            const resolvedSize = manifest.size ?? fileStat.size
+            /** 内联短文本，其他格式提供服务端路径，同时保留附件 ID 与大小供历史预览。 */
             const attachment: BridgeTurnAttachment = manifest.format === 'txt'
-                ? { kind: 'text', name: manifest.name, text: (await readAttachmentFile(path)).toString('utf8') }
-                : { kind: manifest.format === 'file' ? 'file' : 'image', name: manifest.name, path }
+                ? { id, kind: 'text', name: manifest.name, size: resolvedSize, text: (await readAttachmentFile(path)).toString('utf8') }
+                : { id, kind: manifest.format === 'file' ? 'file' : 'image', name: manifest.name, size: resolvedSize, path }
             return { attachment, directory }
         }
         catch { throw attachmentError(404, 'attachment_not_found', 'Attachment is missing or expired') }
@@ -266,5 +315,53 @@ export async function resolveBridgeAttachments(stateDir: string, scope: BridgeAt
             await Promise.all(resolved.map(item => writeFile(join(item.directory, 'submitted'), '', { flag: 'wx', mode: 0o600 })
                 .catch((error: NodeJS.ErrnoException) => { if (error.code !== 'EEXIST') throw error })))
         },
+    }
+}
+
+/** 根据附件存储格式与原始扩展名解析安全的浏览器 MIME 类型。 */
+function resolveAttachmentContentType(manifest: z.infer<typeof manifestSchema>): string {
+    if (manifest.format === 'png') return 'image/png'
+    if (manifest.format === 'jpg') return 'image/jpeg'
+    if (manifest.format === 'webp') return 'image/webp'
+    if (manifest.format === 'txt') return previewMimeByExtension[getBridgeAttachmentExtension(manifest.name)] ?? 'text/plain; charset=utf-8'
+    const ext = manifest.extension ?? getBridgeAttachmentExtension(manifest.name)
+    return previewMimeByExtension[ext] ?? 'application/octet-stream'
+}
+
+/**
+ * 在校验归属作用域与受控路径后，以不跟随符号链接的方式打开本地附件供预览或下载。
+ * @param stateDir Bridge 状态根目录。
+ * @param scope 所属群组、项目与会话身份。
+ * @param id 服务端生成的附件 UUID。
+ * @returns 已打开的只读文件句柄及展示元数据。
+ */
+export async function openBridgeAttachment(stateDir: string, scope: BridgeAttachmentScope, id: string): Promise<OpenedBridgeAttachment> {
+    const expectedScope = attachmentScope(scope)
+    try {
+        if (!attachmentId.test(id)) throw new Error('Invalid attachment ID')
+        const directory = join(stateDir, 'attachments', id)
+        const info = await lstat(directory)
+        if (!info.isDirectory()) throw new Error('Invalid attachment directory')
+        const manifest = await readAttachmentManifest(directory)
+        if (manifest.scope !== expectedScope) throw new Error('Invalid attachment scope')
+        const path = join(directory, attachmentContentName(manifest.format, manifest.extension))
+        const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+        try {
+            const fileStat = await handle.stat()
+            if (!fileStat.isFile()) throw new Error('Invalid attachment file')
+            return {
+                name: manifest.name,
+                size: fileStat.size,
+                contentType: resolveAttachmentContentType(manifest),
+                handle,
+            }
+        }
+        catch (error) {
+            await handle.close()
+            throw error
+        }
+    }
+    catch {
+        throw attachmentError(404, 'attachment_not_found', 'Attachment is missing or expired')
     }
 }

@@ -58,7 +58,7 @@ test('原始请求体上传后，仅当前会话可以单独发送附件', async
     expect(mocks.manager.startTurn).not.toHaveBeenCalled()
     await expect(send({ threadId: 'thread', body } as never)).resolves.toMatchObject({ turnId: 'turn' })
     expect(mocks.manager.startTurn).toHaveBeenCalledWith('thread', '', '/project', 'client', expect.objectContaining(context), [
-        { kind: 'text', name: '日志.txt', text: '日志样本' },
+        { id: attachment.id, kind: 'text', name: '日志.txt', size: Buffer.byteLength('日志样本'), text: '日志样本' },
     ])
 })
 
