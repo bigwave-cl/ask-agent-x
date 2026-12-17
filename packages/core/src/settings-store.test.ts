@@ -60,6 +60,17 @@ describe('SettingsStore', () => {
     expect(JSON.parse(await readFile(store.path, 'utf8'))).toEqual(updated)
   })
 
+  it('支持写入内置之外的开放 Agent 平台标识', async () => {
+    const store = new SettingsStore(await mkdtemp(join(tmpdir(), 'askx-settings-open-')))
+
+    const updated = await store.update(
+      { skills: { platforms: ['codex', 'windsurf', 'my-custom-agent'] } },
+      { source: 'web', expectedRevision: 0 },
+    )
+
+    expect(updated.skills.platforms).toEqual(['codex', 'windsurf', 'my-custom-agent'])
+  })
+
   it('分别保存 CLI 语言和 Web 语言', async () => {
     const store = new SettingsStore(await mkdtemp(join(tmpdir(), 'askx-settings-')))
 

@@ -20,6 +20,10 @@
       "types": "./dist/config.d.ts",
       "import": "./dist/config.js"
     },
+    "./platform-id": {
+      "types": "./dist/platform-id.d.ts",
+      "import": "./dist/platform-id.js"
+    },
     "./bridge-settings": {
       "types": "./dist/bridge-settings.d.ts",
       "import": "./dist/bridge-settings.js"
@@ -27,11 +31,19 @@
     "./bridge-thread-lock": {
       "types": "./dist/bridge-thread-lock.d.ts",
       "import": "./dist/bridge-thread-lock.js"
+    },
+    "./file-lock": {
+      "types": "./dist/file-lock.d.ts",
+      "import": "./dist/file-lock.js"
+    },
+    "./safe-fs": {
+      "types": "./dist/safe-fs.d.ts",
+      "import": "./dist/safe-fs.js"
     }
   },
   "scripts": {
-    "build": "tsup src/index.ts src/bridge-relations.ts src/bridge-credentials.ts src/config.ts src/bridge-settings.ts src/bridge-thread-lock.ts --format esm --dts --clean",
-    "dev": "tsup src/index.ts src/bridge-relations.ts src/bridge-credentials.ts src/config.ts src/bridge-settings.ts src/bridge-thread-lock.ts --format esm --dts --watch",
+    "build": "tsup src/index.ts src/bridge-relations.ts src/bridge-credentials.ts src/config.ts src/platform-id.ts src/bridge-settings.ts src/bridge-thread-lock.ts src/file-lock.ts src/safe-fs.ts --format esm --dts --clean",
+    "dev": "tsup src/index.ts src/bridge-relations.ts src/bridge-credentials.ts src/config.ts src/platform-id.ts src/bridge-settings.ts src/bridge-thread-lock.ts src/file-lock.ts src/safe-fs.ts --format esm --dts --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

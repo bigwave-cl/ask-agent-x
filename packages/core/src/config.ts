@@ -1,6 +1,7 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { platformIdSchema } from './platform-id.js'
 import type { ModuleContext } from './types.js'
 
 export const localeSchema = z.enum(['zh-CN', 'en'])
@@ -105,7 +106,7 @@ export const configSchema = z.object({
   themeColor: themeColorSchema.default('cyan'),
   skills: z.object({
     backupBeforeLink: z.boolean(),
-    platforms: z.array(z.enum(['codex', 'claude', 'cursor'])),
+    platforms: z.array(platformIdSchema),
   }),
   /** 与 Skills 平行的桥接模块配置域。 */
   bridge: bridgeConfigSchema.default(() => defaultBridgeConfig()),
