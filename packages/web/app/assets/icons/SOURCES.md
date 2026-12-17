@@ -6,3 +6,4 @@
 - `objects/project-management.svg`：用户提供的 `streamline-flex--keyboard-option-setting-gear.svg`；随附文件未包含许可证信息。
 - `actions/link.svg`：用户提供的 `iconoven--link-off.svg`；按实际链条图形命名。随附文件未包含许可证信息。
 - `actions/unlink.svg`：用户提供的 `iconoven--link-x-sharp.svg`；保留原图遮罩，重命名遮罩 ID。随附文件未包含许可证信息。
+- `navigation/menu.svg`：来自 Iconify `iconoir:menu`（MIT License），用于移动端侧栏/会话列表抽屉入口。

@@ -83,6 +83,7 @@ export const askxIconCatalog = [
     { name: 'askx-actions:underline', category: 'actions' },
     { name: 'askx-navigation:home-alt', category: 'navigation' },
     { name: 'askx-navigation:home', category: 'navigation' },
+    { name: 'askx-navigation:menu', category: 'navigation' },
     { name: 'askx-navigation:arrow-up', category: 'navigation' },
     { name: 'askx-navigation:arrow-down', category: 'navigation' },
     { name: 'askx-navigation:arrow-left', category: 'navigation' },
