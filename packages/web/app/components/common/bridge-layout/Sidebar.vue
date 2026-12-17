@@ -16,7 +16,7 @@ const { openSettings } = useBridgeSettings()
 
 <template>
     <nav
-        class="flex shrink-0 items-center gap-1 border-b bg-card/90 px-2 py-2 supports-backdrop-filter:bg-card/55 supports-backdrop-filter:backdrop-blur-xs lg:w-16 lg:flex-col lg:rounded-[20px] lg:border lg:border-border/60 lg:py-2.5 lg:shadow-sm [@media(prefers-reduced-transparency:reduce)]:bg-card! [@media(prefers-reduced-transparency:reduce)]:backdrop-filter-none!"
+        class="hidden shrink-0 items-center gap-1 border-b bg-card/90 px-2 py-2 supports-backdrop-filter:bg-card/55 supports-backdrop-filter:backdrop-blur-xs lg:flex lg:w-16 lg:flex-col lg:rounded-[20px] lg:border lg:border-border/60 lg:py-2.5 lg:shadow-sm [@media(prefers-reduced-transparency:reduce)]:bg-card! [@media(prefers-reduced-transparency:reduce)]:backdrop-filter-none!"
         :aria-label="t('common.bridgeNav')"
     >
         <Tooltip>

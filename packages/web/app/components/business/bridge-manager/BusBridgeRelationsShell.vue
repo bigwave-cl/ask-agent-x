@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import CsResponsiveOverlayDialogDrawer from '@/components/common/responsive-overlay/DialogDrawer.vue'
+import Button from '@/components/ui/button/Button.vue'
 
 /** 关系管理外壳参数。 */
 const props = withDefaults(defineProps<{
@@ -20,6 +21,8 @@ const emit = defineEmits<{ afterClose: [] }>()
 const open = defineModel<boolean>('open', { default: false })
 /** 管理导航文案。 */
 const { t } = useI18n()
+/** 移动端管理页直接提供服务设置入口。 */
+const { openSettings } = useBridgeSettings()
 </script>
 
 <template>
@@ -29,17 +32,33 @@ const { t } = useI18n()
     >
         <CsWorkspaceContent
             as="header"
-            class="shrink-0 pt-6 sm:pt-8 sm:pb-1"
+            class="shrink-0 pt-3 sm:pt-8 sm:pb-1"
         >
             <h1 class="sr-only">
                 {{ pageEyebrow || title }}
             </h1>
-            <CsWorkspacePageNav
-                back-path="/bridge"
-                :back-label="t('bridge.sessionsNav')"
-                icon="askx-objects:project-management"
-                :label="pageEyebrow || title"
-            />
+            <div class="mb-4 flex items-center justify-between gap-2">
+                <CsWorkspacePageNav
+                    back-path="/bridge"
+                    :back-label="t('bridge.sessionsNav')"
+                    icon="askx-objects:project-management"
+                    :label="pageEyebrow || title"
+                    class="mb-0! min-w-0 flex-1"
+                />
+                <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    class="shrink-0 lg:hidden"
+                    :aria-label="t('bridge.serviceSettings')"
+                    @click="openSettings()"
+                >
+                    <Icon
+                        name="askx-actions:settings"
+                        class="size-5"
+                    />
+                </Button>
+            </div>
         </CsWorkspaceContent>
         <slot />
         <footer

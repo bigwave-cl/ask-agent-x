@@ -139,7 +139,7 @@ onBeforeUnmount(finishClosing)
                                 class="command-prompt shrink-0 select-none font-semibold"
                                 aria-hidden="true"
                             >$</span>
-                            <pre class="min-w-0 whitespace-pre-wrap"><AgentCommandText
+                            <pre class="min-w-0 flex-1 overflow-x-auto whitespace-pre-wrap [overflow-wrap:anywhere]"><AgentCommandText
                         v-if="(expanded || closing) && processVisible"
                         :command="item.tool.command"
                             /><code v-else>{{ item.tool.command }}</code></pre>

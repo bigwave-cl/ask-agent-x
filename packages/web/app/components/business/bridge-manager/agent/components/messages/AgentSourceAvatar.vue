@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { BridgeConversationSource } from '@askx/module-feishu-bridge/conversation-contract'
+import { useResponsiveOverlayViewport } from '@/components/common/responsive-overlay/useResponsiveOverlayViewport'
 import Tooltip from '@/components/ui/tooltip/Tooltip.vue'
 import TooltipTrigger from '@/components/ui/tooltip/TooltipTrigger.vue'
 import TooltipContent from '@/components/ui/tooltip/TooltipContent.vue'
@@ -8,6 +9,8 @@ import TooltipContent from '@/components/ui/tooltip/TooltipContent.vue'
 const props = defineProps<{ source?: BridgeConversationSource, createdAt?: string | null }>()
 /** 浮层支持鼠标、键盘与触屏点击。 */
 const open = ref(false)
+/** 窄屏来源浮层改为下方右对齐展开，避免向左超出屏幕边界。 */
+const { isDesktop } = useResponsiveOverlayViewport('(min-width: 768px)')
 /** 远端头像失效后保持稳定回退。 */
 const imageFailed = ref(false)
 /** 翻译与时间格式。 */
@@ -58,9 +61,10 @@ watch(() => [props.source?.senderId, props.source?.avatarUrl], () => { imageFail
             </button>
         </TooltipTrigger>
         <TooltipContent
-            side="left"
+            :side="isDesktop ? 'left' : 'bottom'"
+            :align="isDesktop ? 'center' : 'end'"
             :side-offset="8"
-            class="max-w-80 px-3 py-2.5"
+            class="max-w-[min(20rem,calc(100vw-2rem))] px-3 py-2.5"
         >
             <div class="space-y-1.5 text-xs leading-5">
                 <p class="text-sm font-semibold">

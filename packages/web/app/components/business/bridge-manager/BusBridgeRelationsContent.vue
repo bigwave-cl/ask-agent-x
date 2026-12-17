@@ -54,7 +54,7 @@ function formatUpdatedAt(value?: string | null): string {
 </script>
 
 <template>
-    <div class="mx-auto flex min-h-0 w-full min-w-0 max-w-7xl flex-1 flex-col gap-7 px-4 pb-7 sm:px-6 lg:px-8">
+    <div class="mx-auto flex min-h-0 w-full min-w-0 max-w-7xl flex-1 flex-col gap-4 px-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:gap-7 sm:px-6 sm:pb-7 lg:px-8">
         <Tabs
             v-if="showModeTabs"
             :model-value="mode"
@@ -65,6 +65,7 @@ function formatUpdatedAt(value?: string | null): string {
                 variant="segment"
                 shape="regular"
                 size="36"
+                class="grid w-full grid-cols-2 sm:inline-flex sm:w-auto"
                 :aria-label="t('bridge.managementTabs')"
             >
                 <TabsTrigger value="groups">
@@ -79,8 +80,8 @@ function formatUpdatedAt(value?: string | null): string {
             v-if="mode === 'groups'"
             class="flex min-h-0 min-w-0 flex-1 flex-col gap-4"
         >
-            <div class="flex shrink-0 flex-wrap items-center gap-3">
-                <div class="relative min-w-40 flex-1 sm:max-w-sm">
+            <div class="flex shrink-0 flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
+                <div class="relative min-w-0 flex-1 sm:min-w-40 sm:max-w-sm">
                     <Icon
                         name="askx-actions:search"
                         class="pointer-events-none absolute left-3 top-1/2 z-10 size-4 -translate-y-1/2 text-muted-foreground"
@@ -95,7 +96,7 @@ function formatUpdatedAt(value?: string | null): string {
                 <Button
                     variant="outlined"
                     :size="40"
-                    class="sm:ml-auto"
+                    class="w-full sm:ml-auto sm:w-auto"
                     :disabled="syncing"
                     @click="emit('sync')"
                 >
@@ -108,11 +109,56 @@ function formatUpdatedAt(value?: string | null): string {
             </div>
             <ScrollArea
                 class="min-h-0 flex-1"
-                viewport-class="p-1"
+                viewport-class="p-1 [&>div]:!block [&>div]:!w-full [&>div]:!min-w-0 sm:[&>div]:!w-auto sm:[&>div]:!min-w-full"
                 orientation="both"
             >
+                <!-- 移动端无横向滚动卡片列表 -->
+                <div class="min-w-0 space-y-2.5 sm:hidden">
+                    <article
+                        v-for="group in groups"
+                        :key="group.chatId"
+                        class="min-w-0 overflow-hidden rounded-xl border border-border/60 bg-card/90 p-3.5"
+                    >
+                        <div class="flex items-start justify-between gap-3">
+                            <button
+                                type="button"
+                                class="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                :aria-label="`${t('bridge.projectSettings')} · ${group.name}`"
+                                @click="emit('settings', group.chatId)"
+                            >
+                                <span class="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/40 bg-muted/60 text-muted-foreground">
+                                    <Icon
+                                        name="askx-objects:users"
+                                        class="size-4"
+                                    />
+                                </span>
+                                <span class="min-w-0 flex-1 space-y-0.5">
+                                    <span class="block truncate text-sm font-medium text-foreground">{{ group.name }}</span>
+                                    <span class="block truncate font-mono text-xs text-muted-foreground">{{ group.chatId }}</span>
+                                </span>
+                            </button>
+                            <Button
+                                variant="outlined"
+                                :size="36"
+                                class="shrink-0"
+                                :aria-label="`${t('bridge.projectSettings')} · ${group.name}`"
+                                @click="emit('settings', group.chatId)"
+                            >
+                                <Icon
+                                    name="askx-actions:settings"
+                                    class="size-4"
+                                />{{ t('bridge.settingsNav') }}
+                            </Button>
+                        </div>
+                        <p class="mt-2.5 border-t border-border/50 pt-2 text-xs text-muted-foreground">
+                            {{ t('bridge.updatedAt') }} · {{ formatUpdatedAt(group.updatedAt) }}
+                        </p>
+                    </article>
+                </div>
+
+                <!-- 桌面端表格 -->
                 <div
-                    class="min-w-[32rem]"
+                    class="hidden min-w-[32rem] sm:block"
                 >
                     <table class="w-full table-fixed">
                         <thead class="text-xs text-muted-foreground">

@@ -13,6 +13,7 @@ import { useProvidedAgentCore } from './core/useAgentCore'
 /** Agent 容器只接收导航展示上下文。 */
 const props = defineProps<{
     /** 当前会话标题。 */ title: string
+    /** 移动端展示的所属群组与项目上下文。 */ subtitle?: string
     /** 当前绑定是否只读。 */ readOnly: boolean
     /** 将标题提交给目录 owner。 */ rename: (name: string) => Promise<boolean>
 }>()
@@ -127,8 +128,22 @@ useEventListener('keydown', event => {
     >
         <BusBridgeConversationHeader
             :title="title"
+            :subtitle="props.subtitle"
             :rename="props.rename"
-        />
+        >
+            <template
+                v-if="$slots['header-leading']"
+                #leading
+            >
+                <slot name="header-leading" />
+            </template>
+            <template
+                v-if="$slots['header-trailing']"
+                #trailing
+            >
+                <slot name="header-trailing" />
+            </template>
+        </BusBridgeConversationHeader>
         <BusBridgeMessageList />
         <BusBridgeComposer
             ref="composer"

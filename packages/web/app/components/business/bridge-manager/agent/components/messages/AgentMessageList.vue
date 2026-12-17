@@ -35,9 +35,9 @@ const { t } = useI18n()
         <ScrollArea
             ref="scroll"
             class="min-h-0 flex-1"
-            viewport-class="px-4 py-5 sm:px-6 sm:py-6"
+            viewport-class="px-3 py-3.5 sm:px-6 sm:py-6"
         >
-            <div class="mx-auto flex w-full max-w-3xl flex-col">
+            <div class="mx-auto flex w-full min-w-0 max-w-3xl flex-col">
                 <div
                     v-if="hasMore"
                     class="flex justify-center"

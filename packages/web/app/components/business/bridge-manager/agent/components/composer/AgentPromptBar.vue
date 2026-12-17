@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useEventListener } from '@vueuse/core'
 import Button from '@/components/ui/button/Button.vue'
 import type { FilePreviewItem } from '@/components/common/file-preview/index.vue'
 import { resolvePreviewFileIcon } from '@/lib/filePreviewMeta'
@@ -30,14 +31,25 @@ function selectFiles(event: Event) {
     if (canCompose.value && target.files?.length) void addFiles(Array.from(target.files))
     target.value = ''
 }
-/** 输入高度跟随内容，保留 PG 输入区的高度边界。 */
+/** 移动端窄屏收紧输入区高度区间，保留更多对话视野。 */
+function isCompactViewport(): boolean {
+    return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 639px)').matches
+}
+/** 触屏设备下回车用于换行，通过发送按钮提交。 */
+function isTouchPointer(): boolean {
+    return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
+}
+/** 输入高度跟随内容，按视口尺寸切换移动端与桌面高度边界。 */
 function resize() {
     if (!input.value) return
+    const minHeight = isCompactViewport() ? 44 : 78
+    const maxHeight = isCompactViewport() ? 132 : 218
     input.value.style.height = 'auto'
-    input.value.style.height = `${Math.min(218, Math.max(78, input.value.scrollHeight))}px`
+    input.value.style.height = `${Math.min(maxHeight, Math.max(minHeight, input.value.scrollHeight))}px`
 }
-/** 中文输入法确认不触发发送，Shift+Enter 保留换行。 */
+/** 中文输入法确认不触发发送；触屏下回车默认换行，桌面保留 Enter 发送。 */
 function keydown(event: KeyboardEvent) {
+    if (isTouchPointer()) return
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !composing.value) {
         event.preventDefault()
         if (canSend.value) send()
@@ -107,6 +119,7 @@ watch(draft, () => { void nextTick(resize) })
 watch([input, canCompose], ([textarea, enabled], _, onCleanup) => {
     if (textarea && enabled) onCleanup(usePasteFiles(textarea, addFiles).destroy)
 })
+useEventListener('resize', resize)
 onMounted(resize)
 onBeforeUnmount(() => {
     for (const controller of thumbnailAbortControllers.values()) controller.abort()
@@ -118,7 +131,7 @@ defineExpose({ focus: () => input.value?.focus() })
 </script>
 
 <template>
-    <div class="shrink-0 px-3 pb-3 pt-2 sm:px-6 sm:pb-5">
+    <div class="shrink-0 px-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-1.5 sm:px-6 sm:pb-5 sm:pt-2">
         <div class="mx-auto max-w-3xl">
             <div
                 v-if="$slots.context || connection !== 'connected'"
@@ -136,7 +149,7 @@ defineExpose({ focus: () => input.value?.focus() })
             >
                 <ul
                     v-if="attachments.length"
-                    class="flex flex-wrap gap-[6px] px-3 pb-2"
+                    class="flex flex-nowrap gap-[6px] overflow-x-auto px-2 pb-2 pt-0.5 sm:flex-wrap sm:overflow-visible sm:px-3"
                     :aria-label="t('bridge.conversation.attachments.list')"
                 >
                     <li
@@ -171,7 +184,7 @@ defineExpose({ focus: () => input.value?.focus() })
                             variant="ghost"
                             size="icon-xs"
                             square
-                            class="absolute right-0 top-0 size-4 min-h-4 rounded-full bg-foreground/70 p-0 text-background opacity-70 transition-opacity hover:bg-foreground sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100"
+                            class="absolute right-0 top-0 size-5 min-h-5 rounded-full bg-foreground/75 p-0 text-background opacity-85 transition-opacity hover:bg-foreground sm:size-4 sm:min-h-4 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100"
                             :aria-label="t('bridge.conversation.attachments.remove', { name: attachment.name })"
                             @click.stop="removeFile(attachment.id)"
                         >
@@ -185,8 +198,8 @@ defineExpose({ focus: () => input.value?.focus() })
                 <textarea
                     ref="input"
                     v-model="draft"
-                    rows="3"
-                    class="block min-h-[78px] max-h-[218px] w-full resize-none border-0 bg-transparent px-3 py-2.5 text-sm leading-[22px] outline-none placeholder:text-muted-foreground/60"
+                    rows="2"
+                    class="block min-h-[44px] max-h-[132px] w-full resize-none border-0 bg-transparent px-2.5 py-2 text-base leading-6 outline-none placeholder:text-muted-foreground/60 sm:min-h-[78px] sm:max-h-[218px] sm:px-3 sm:py-2.5 sm:text-sm sm:leading-[22px]"
                     :placeholder="readOnly ? t('bridge.readOnlyHint') : t('bridge.chatPlaceholder')"
                     :readonly="readOnly"
                     :aria-label="t('bridge.chatPlaceholder')"

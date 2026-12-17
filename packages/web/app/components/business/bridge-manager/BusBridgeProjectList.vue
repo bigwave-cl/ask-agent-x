@@ -75,9 +75,9 @@ const filteredProjects = computed(() => {
         class="flex min-h-0 min-w-0 flex-1 flex-col"
         :class="relationMode ? 'gap-5' : 'gap-4'"
     >
-        <div class="flex shrink-0 flex-wrap items-center gap-3">
+        <div class="flex shrink-0 flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
             <div
-                class="relative min-w-40 flex-1"
+                class="relative min-w-0 flex-1 sm:min-w-40"
                 :class="{ 'sm:max-w-sm': !relationMode }"
             >
                 <Icon
@@ -95,18 +95,105 @@ const filteredProjects = computed(() => {
             <Button
                 :variant="relationMode ? 'outlined' : 'primary'"
                 :size="40"
-                :class="relationMode ? 'ml-auto' : 'sm:ml-auto'"
+                class="w-full sm:ml-auto sm:w-auto"
                 @click="emit('import')"
             >
                 <Icon name="askx-actions:add" />{{ t('bridge.importProject') }}
             </Button>
         </div>
         <ScrollArea
-            :class="relationMode ? 'min-w-0 shrink-0' : 'min-h-0 flex-1'"
-            viewport-class="p-1"
-            :orientation="relationMode ? 'horizontal' : 'both'"
+            class="min-h-0 flex-1"
+            viewport-class="p-1 [&>div]:!block [&>div]:!w-full [&>div]:!min-w-0 sm:[&>div]:!w-auto sm:[&>div]:!min-w-full"
+            orientation="both"
         >
+            <!-- 移动端无横向滚动卡片列表 -->
+            <div class="min-w-0 space-y-2.5 sm:hidden">
+                <article
+                    v-for="project in filteredProjects"
+                    :key="project.path"
+                    class="min-w-0 space-y-2.5 overflow-hidden rounded-xl border border-border/60 bg-card/90 p-3.5"
+                >
+                    <div class="flex items-start gap-3">
+                        <div
+                            class="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/40"
+                            :class="relationMode && activePath === project.path ? 'bg-primary/10 text-ds-text-brand' : 'bg-muted/60 text-muted-foreground'"
+                        >
+                            <Icon
+                                :name="relationMode && activePath === project.path ? 'askx-objects:folder-open' : 'askx-objects:folder'"
+                                class="size-4"
+                            />
+                        </div>
+                        <div class="min-w-0 flex-1 space-y-1">
+                            <div class="flex min-w-0 flex-wrap items-center gap-2">
+                                <span class="truncate text-sm font-semibold">{{ project.name }}</span>
+                                <span
+                                    v-if="project.available === false"
+                                    class="inline-flex shrink-0 items-center gap-1 text-xs text-destructive"
+                                >
+                                    <Icon
+                                        name="askx-status:error"
+                                        class="size-3.5"
+                                    />{{ t('bridge.projectUnavailable') }}
+                                </span>
+                            </div>
+                            <p
+                                class="truncate font-mono text-xs text-muted-foreground"
+                                :title="project.path"
+                            >
+                                {{ project.path }}
+                            </p>
+                        </div>
+                    </div>
+                    <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-2.5">
+                        <span class="text-xs text-muted-foreground">{{ formatUpdatedAt(project.updatedAt) }}</span>
+                        <div
+                            v-if="relationMode"
+                            class="flex items-center gap-2.5"
+                        >
+                            <Switch
+                                v-if="linkedPaths.includes(project.path)"
+                                :model-value="activePath === project.path"
+                                :disabled="pendingPaths.includes(project.path) || (project.available === false && activePath !== project.path)"
+                                :aria-busy="pendingPaths.includes(project.path)"
+                                :aria-label="`${t(activePath === project.path ? 'bridge.deactivateProject' : 'bridge.activateProject')} · ${project.name}`"
+                                @update:model-value="emit('activation-change', project, $event)"
+                            />
+                            <Button
+                                :variant="linkedPaths.includes(project.path) ? 'ghost' : 'tertiary'"
+                                :size="36"
+                                :class="linkedPaths.includes(project.path) ? 'text-muted-foreground hover:text-destructive' : ''"
+                                :disabled="pendingPaths.includes(project.path) || (project.available === false && !linkedPaths.includes(project.path))"
+                                :aria-label="`${t(linkedPaths.includes(project.path) ? 'bridge.unlinkProject' : 'bridge.linkProject')} · ${project.name}`"
+                                @click="emit('toggle', project)"
+                            >
+                                <Icon
+                                    :name="pendingPaths.includes(project.path) ? 'askx-status:loading' : linkedPaths.includes(project.path) ? 'askx-actions:unlink' : 'askx-actions:link'"
+                                    :class="{ 'animate-spin': pendingPaths.includes(project.path) }"
+                                />
+                                <span>{{ t(linkedPaths.includes(project.path) ? 'bridge.unlinkProject' : 'bridge.linkProject') }}</span>
+                            </Button>
+                        </div>
+                        <slot
+                            v-else
+                            name="operations"
+                            :project="project"
+                        >
+                            <BusBridgeItemMenu
+                                kind="project"
+                                :item-id="project.path"
+                                :label="project.name"
+                                :disabled="project.available === false"
+                                @settings="emit('edit', project)"
+                                @changed="emit('changed', $event)"
+                            />
+                        </slot>
+                    </div>
+                </article>
+            </div>
+
+            <!-- 桌面端表格 -->
             <div
+                class="hidden sm:block"
                 :class="relationMode ? 'min-w-[600px] overflow-hidden' : 'min-w-[32rem]'"
             >
                 <table class="w-full table-fixed">

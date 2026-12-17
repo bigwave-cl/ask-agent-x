@@ -59,7 +59,7 @@ async function copyMessage(event: MouseEvent): Promise<void> {
         >
             <time
                 v-if="formattedTime && timestamp !== null"
-                class="tabular-nums opacity-0 transition-opacity group-hover/toolbar:opacity-100 group-focus-within/toolbar:opacity-100 motion-reduce:transition-none"
+                class="tabular-nums opacity-0 transition-opacity group-hover/toolbar:opacity-100 group-focus-within/toolbar:opacity-100 motion-reduce:transition-none pointer-coarse:opacity-100"
                 :class="{ 'order-last': !isUser }"
                 :datetime="new Date(timestamp).toISOString()"
             >{{ formattedTime }}</time>
@@ -68,6 +68,7 @@ async function copyMessage(event: MouseEvent): Promise<void> {
                 variant="ghost"
                 size="icon-xs"
                 type="button"
+                class="size-8 sm:size-6"
                 :title="t('bridge.conversation.copyMessage')"
                 :aria-label="t('bridge.conversation.copyMessage')"
                 @click="copyMessage"

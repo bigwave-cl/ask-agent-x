@@ -5,6 +5,7 @@ import { useProvidedAgentCore } from '../../core/useAgentCore'
 /** 标题来自目录 owner，编辑只提交用户意图。 */
 const props = defineProps<{
     /** 当前会话标题。 */ title: string
+    /** 移动端展示的所属群组与项目上下文。 */ subtitle?: string
     /** 提交新的会话名称。 */ rename: (name: string) => Promise<boolean>
 }>()
 /** 当前会话身份由 Core 提供。 */
@@ -42,7 +43,8 @@ onBeforeUnmount(() => { generation++ })
 </script>
 
 <template>
-    <header class="flex h-14 shrink-0 items-center border-b border-border/50 px-4 sm:px-6">
+    <header class="flex min-h-[52px] shrink-0 items-center gap-2 border-b border-border/50 px-3 pt-[env(safe-area-inset-top)] sm:px-6 lg:h-14 lg:pt-0">
+        <slot name="leading" />
         <div class="min-w-0 flex-1">
             <form
                 v-if="editing"
@@ -62,24 +64,33 @@ onBeforeUnmount(() => { generation++ })
                     @blur="save"
                 />
             </form>
-            <h1
+            <div
                 v-else
-                class="text-sm/5 font-medium"
+                class="min-w-0"
             >
-                <button
-                    v-if="threadId"
-                    type="button"
-                    class="block max-w-full truncate text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    :aria-label="`${t('bridge.rename')} · ${title}`"
-                    @click="edit"
+                <h1 class="text-sm/5 font-medium">
+                    <button
+                        v-if="threadId"
+                        type="button"
+                        class="block max-w-full truncate text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        :aria-label="`${t('bridge.rename')} · ${title}`"
+                        @click="edit"
+                    >
+                        {{ title }}
+                    </button>
+                    <span
+                        v-else
+                        class="block truncate"
+                    >{{ t('bridge.newSession') }}</span>
+                </h1>
+                <p
+                    v-if="subtitle"
+                    class="truncate text-[11px] leading-4 text-muted-foreground lg:hidden"
                 >
-                    {{ title }}
-                </button>
-                <span
-                    v-else
-                    class="block truncate"
-                >{{ t('bridge.newSession') }}</span>
-            </h1>
+                    {{ subtitle }}
+                </p>
+            </div>
         </div>
+        <slot name="trailing" />
     </header>
 </template>

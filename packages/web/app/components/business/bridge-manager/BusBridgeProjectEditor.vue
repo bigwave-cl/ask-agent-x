@@ -125,7 +125,7 @@ onUnmounted(() => { active = false; generation += 1 })
                     :for="pathInputId"
                     class="block"
                 >{{ t('bridge.projectPath') }}</label>
-                <div class="flex items-center gap-3">
+                <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
                     <Input
                         :id="pathInputId"
                         v-model="pathDraft"
@@ -139,7 +139,7 @@ onUnmounted(() => { active = false; generation += 1 })
                         type="button"
                         variant="outlined"
                         :size="40"
-                        class="shrink-0"
+                        class="w-full shrink-0 sm:w-auto"
                         :disabled="busy || selecting"
                         @click="chooseFolder"
                     >

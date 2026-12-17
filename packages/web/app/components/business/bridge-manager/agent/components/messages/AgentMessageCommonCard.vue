@@ -81,7 +81,7 @@ function complete() { emit('render-complete', { messageId: props.item.id }) }
             :source="item.source"
             :created-at="item.createdAt"
         />
-        <div class="max-w-[85%] rounded-[22px] rounded-tr-md bg-bridge-message-surface px-5 py-3.5 text-sm leading-[22px] text-bridge-message-text shadow-sm">
+        <div class="max-w-[92%] rounded-[20px] rounded-tr-md bg-bridge-message-surface px-3.5 py-2.5 text-sm leading-[22px] text-bridge-message-text shadow-sm sm:max-w-[85%] sm:rounded-[22px] sm:px-5 sm:py-3.5">
             <ul
                 v-if="previewAttachments.length"
                 class="flex flex-wrap gap-1.5"
@@ -135,7 +135,7 @@ function complete() { emit('render-complete', { messageId: props.item.id }) }
     </div>
     <div
         v-else-if="item.kind === 'message' || process"
-        class="min-w-0 px-1 py-1 text-sm leading-[22px]"
+        class="min-w-0 overflow-x-hidden px-1 py-1 text-sm leading-[22px]"
     >
         <BusMdcRender
             :value="item.content"

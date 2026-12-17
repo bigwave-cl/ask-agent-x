@@ -219,7 +219,7 @@ onUnmounted(() => { generation += 1; logsGeneration += 1; confirmation?.destroy(
         :drawer="{ content: { class: 'h-[92dvh]' } }"
         shell-class="h-full min-h-0"
         header-class="pb-2 md:pb-2"
-        body-class="min-h-0 flex flex-1 flex-col overflow-hidden px-6 pb-6 pt-0"
+        body-class="min-h-0 flex flex-1 flex-col overflow-hidden px-4 pb-4 pt-0 sm:px-6 sm:pb-6"
         footer-class="shrink-0 border-t bg-card p-4"
         :close-label="t('common.close')"
         @after-close="!open && emit('afterClose')"
@@ -296,7 +296,7 @@ onUnmounted(() => { generation += 1; logsGeneration += 1; confirmation?.destroy(
                                 </dd>
                             </div>
                         </dl>
-                        <div class="flex flex-wrap gap-2">
+                        <div class="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap">
                             <Button
                                 :size="36"
                                 :disabled="busy"
@@ -315,7 +315,7 @@ onUnmounted(() => { generation += 1; logsGeneration += 1; confirmation?.destroy(
                             <Button
                                 :size="36"
                                 variant="outlined"
-                                class="ml-auto"
+                                class="sm:ml-auto"
                                 :disabled="busy"
                                 @click="action('update')"
                             >
@@ -333,7 +333,7 @@ onUnmounted(() => { generation += 1; logsGeneration += 1; confirmation?.destroy(
                                 {{ t('bridge.runtimeLogs') }}
                             </h3>
                             <ScrollArea
-                                class="h-[420px] shrink-0 rounded-lg bg-muted/40 font-mono text-xs"
+                                class="h-[240px] shrink-0 rounded-lg bg-muted/40 font-mono text-xs sm:h-[420px]"
                                 viewport-class="p-3"
                             >
                                 <template v-if="logs.length">
@@ -376,7 +376,7 @@ onUnmounted(() => { generation += 1; logsGeneration += 1; confirmation?.destroy(
                             @update:model-value="value => { if (config && (value === 'always' || value === 'windows')) config.bridge.workTime.mode = value }"
                         />
                         <template v-if="config.bridge.workTime.mode === 'windows'">
-                            <div class="flex items-end gap-2">
+                            <div class="grid grid-cols-1 gap-2 sm:flex sm:items-end">
                                 <label class="min-w-0 flex-1 space-y-1 text-xs"><span>{{ t('bridge.startTime') }}</span><Input
                                     v-model="config.bridge.workTime.window.start"
                                     type="time"

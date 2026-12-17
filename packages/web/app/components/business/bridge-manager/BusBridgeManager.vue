@@ -1,27 +1,33 @@
 <script setup lang="ts">
 import type Sortable from 'sortablejs'
-import { CollapsibleRoot, CollapsibleTrigger, CollapsibleContent } from 'reka-ui'
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
-import BusBridgeItemMenu from './BusBridgeItemMenu.vue'
-import BusBridgeCatalogSkeleton from './BusBridgeCatalogSkeleton.vue'
+import { useMediaQuery } from '@vueuse/core'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch, type DeepReadonly } from 'vue'
+import BusBridgeCatalogTree from './BusBridgeCatalogTree.vue'
 import BusBridgeNewSessionSelect from './BusBridgeNewSessionSelect.vue'
 import BusBridgeAgent from './agent/BusBridgeAgent.vue'
 import { provideAgentCore, useAgentCore } from './agent/core/useAgentCore'
 import type { BridgeCatalogChange } from './BusBridgeItemMenu.vue'
 import Button from '@/components/ui/button/Button.vue'
+import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from '@/components/ui/drawer'
 import Tooltip from '@/components/ui/tooltip/Tooltip.vue'
 import TooltipTrigger from '@/components/ui/tooltip/TooltipTrigger.vue'
 import TooltipContent from '@/components/ui/tooltip/TooltipContent.vue'
-import ScrollArea from '@/components/ui/scroll-area/ScrollArea.vue'
 import { useBridgeSidebarGroupPreferences } from '@/composables/useBridgeSidebarGroupPreferences'
 import { useBridgeProjectSettings } from '@/composables/useBridgeProjectSettings'
 import { useBridgeServiceControl } from '@/composables/useBridgeServiceControl'
 import { useBridgeCatalog, type BridgeCatalogProjectView, type BridgeCatalogThreadView } from '@/composables/useBridgeCatalog'
 
 /** 服务状态与准入控制。 */
-const { statusIndicator, requireRunning } = useBridgeServiceControl()
-/** 国际化文案。 */
+const { statusIndicator, requireRunning, openSettings } = useBridgeServiceControl()
+/** 国际化文案与路由构建。 */
 const { t } = useI18n()
+const localePath = useLocalePath()
+/** 桌面断点切换时同步关闭移动端抽屉，避免跨尺寸残留。 */
+const isDesktop = useMediaQuery('(min-width: 1024px)')
+const mobileDrawerOpen = ref(false)
+watch(isDesktop, desktop => {
+    if (desktop) mobileDrawerOpen.value = false
+})
 /** 群项目设置统一动态入口。 */
 const { openProjectSettings } = useBridgeProjectSettings()
 /** 统一目录与身份选择 owner。 */
@@ -37,6 +43,10 @@ const groupDragOptions: Sortable.Options = {
     delayOnTouchOnly: true,
     touchStartThreshold: 4,
     onStart: () => { suppressGroupClick = true },
+}
+/** 新的真实按下手势开始时解除拖拽合成点击抑制。 */
+function resetGroupClickGuard(): void {
+    suppressGroupClick = false
 }
 /** 在 Reka 的点击处理前阻止拖拽附带点击。 */
 function guardGroupClick(event: MouseEvent): void {
@@ -77,13 +87,21 @@ const readOnly = computed(() => Boolean(selectedProjectEntry.value && (!selected
 const canCompose = computed(() => Boolean(selectedProjectEntry.value?.active && selectedProjectEntry.value.available))
 /** 服务状态的可访问说明。 */
 const statusLabel = computed(() => t(statusIndicator.value.labelKey))
+/** 移动端顶栏副标题展示当前群组与项目上下文。 */
+const headerSubtitle = computed(() => {
+    const groupName = sidebarGroups.value.find(group => group.chatId === selectedChatId.value)?.name
+    const projectName = selectedProjectEntry.value?.project.name
+    if (groupName && projectName) return `${groupName} · ${projectName}`
+    return groupName || ''
+})
 
 /** 同步选择会话并使旧导航意图失效；历史项目保持只读。 */
-function selectThread(group: { chatId: string }, entry: Pick<BridgeCatalogProjectView, 'project' | 'available' | 'active'>, thread: BridgeCatalogThreadView): void {
+function selectThread(group: { chatId: string }, entry: DeepReadonly<Pick<BridgeCatalogProjectView, 'project' | 'available' | 'active'>>, thread: DeepReadonly<BridgeCatalogThreadView>): void {
     navigationGeneration++
     if (!entry.available) { toast.error(t('bridge.projectUnavailableHint')); return }
     if (!active) return
     selectCatalogThread(group.chatId, entry.project.path, thread.id)
+    mobileDrawerOpen.value = false
 }
 
 /** 等待输入栏装配后聚焦，过期导航不能抢焦点。 */
@@ -93,6 +111,7 @@ async function focusDraft(current: number): Promise<void> {
 }
 /** 新建空会话或指定群会话，不在打开输入态时检查服务。 */
 function createThread(chatId?: string): void {
+    mobileDrawerOpen.value = false
     /** 用户本次明确的新建意图。 */
     const current = ++navigationGeneration
     if (!chatId) {
@@ -102,6 +121,18 @@ function createThread(chatId?: string): void {
         return
     }
     ensureNewSessionGroup(chatId, current, true)
+}
+
+/** 统一打开指定群组的项目关联设置，移动端先收起侧栏抽屉。 */
+function openGroupProjectSettings(chatId: string): void {
+    mobileDrawerOpen.value = false
+    openProjectSettings({ kind: 'group', chatId, onSaved: loadCatalog })
+}
+
+/** 移动端抽屉底部打开服务设置，先关闭目录抽屉再挂载设置层。 */
+function openSettingsFromDrawer(): void {
+    mobileDrawerOpen.value = false
+    openSettings()
 }
 /** 选择群保留草稿，绑定完成前不改变现有导航。 */
 function selectNewSessionGroup(chatId: string): void { ensureNewSessionGroup(chatId, ++navigationGeneration, false) }
@@ -169,10 +200,10 @@ onUnmounted(() => { active = false; navigationGeneration++ })
 <template>
     <div class="bridge-manager h-full min-h-0 min-w-0 overflow-hidden text-foreground">
         <section
-            class="grid h-full min-h-0 min-w-0 grid-rows-[12rem_minmax(0,1fr)] gap-2 lg:grid-cols-[clamp(17rem,21vw,20rem)_minmax(0,1fr)] lg:grid-rows-1"
+            class="grid h-full min-h-0 min-w-0 grid-cols-1 lg:grid-cols-[clamp(17rem,21vw,20rem)_minmax(0,1fr)] lg:gap-2"
         >
             <aside
-                class="flex min-h-0 min-w-0 flex-col gap-2"
+                class="hidden min-h-0 min-w-0 flex-col gap-2 lg:flex"
             >
                 <header class="flex shrink-0 items-center gap-3 rounded-xl border border-border/60 bg-card px-4 py-3 lg:rounded-[20px] lg:shadow-sm">
                     <div class="min-w-0">
@@ -211,241 +242,189 @@ onUnmounted(() => { active = false; navigationGeneration++ })
                     </Button>
                 </header>
                 <div class="flex min-h-0 flex-1 flex-col rounded-xl border border-border/60 bg-card/90 supports-backdrop-filter:bg-card/55 supports-backdrop-filter:backdrop-blur-xs lg:rounded-[20px] lg:shadow-sm [@media(prefers-reduced-transparency:reduce)]:bg-card! [@media(prefers-reduced-transparency:reduce)]:backdrop-filter-none!">
-                    <BusBridgeCatalogSkeleton v-if="!catalogLoaded && !catalogError" />
-                    <div
-                        v-else-if="!catalogLoaded"
-                        class="flex min-h-0 flex-1 items-center justify-center p-5 text-center text-sm text-muted-foreground"
-                        role="alert"
-                    >
-                        {{ catalogError }}
-                    </div>
-                    <div
-                        v-else-if="!sidebarGroups.length"
-                        class="flex min-h-0 flex-1 items-center justify-center p-5 text-center"
-                    >
-                        <div>
-                            <Icon
-                                name="askx-objects:users"
-                                class="mx-auto mb-2 size-6 text-muted-foreground"
-                            />
-                            <p class="text-sm font-medium">
-                                {{ t('bridge.noGroups') }}
-                            </p>
-                            <p class="mt-1 text-xs text-muted-foreground">
-                                {{ t('bridge.emptyGroupHint') }}
-                            </p>
-                        </div>
-                    </div>
-                    <ScrollArea
-                        v-else
-                        class="min-h-0 flex-1"
-                        viewport-class="px-2 py-3"
-                    >
-                        <div>
-                            <CsDraggable
-                                v-model="orderedGroups"
-                                item-key="chatId"
-                                insertion-indicator
-                                handle=".bridge-group-drag-handle"
-                                :options="groupDragOptions"
-                                class="space-y-3"
-                            >
-                                <template #default="{ item: group }">
-                                    <CollapsibleRoot
-                                        v-slot="{ open: groupExpanded }"
-                                        :open="isGroupOpen(group.chatId)"
-                                        :unmount-on-hide="false"
-                                        @update:open="setGroupOpen(group.chatId, $event)"
-                                    >
-                                        <div class="group/row flex items-center gap-1 rounded-lg transition-colors hover:bg-muted">
-                                            <CollapsibleTrigger as-child>
-                                                <button
-                                                    type="button"
-                                                    class="bridge-group-drag-handle flex min-w-0 flex-1 cursor-grab items-center gap-2 bg-transparent px-2 py-1.5 text-left text-sm font-semibold active:cursor-grabbing"
-                                                    aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
-                                                    :class="group.chatId === selectedChatId ? 'text-primary' : ''"
-                                                    :aria-label="t(groupExpanded ? 'bridge.collapseItem' : 'bridge.expandItem', { name: group.name })"
-                                                    @pointerdown="suppressGroupClick = false"
-                                                    @click.capture="guardGroupClick"
-                                                    @keydown="reorderGroup($event, group.chatId)"
-                                                >
-                                                    <Icon
-                                                        name="askx-objects:users"
-                                                        class="size-4 shrink-0"
-                                                    />
-                                                    <span
-                                                        class="min-w-0 truncate"
-                                                        :title="group.name"
-                                                    >{{ group.name }}</span>
-                                                </button>
-                                            </CollapsibleTrigger>
-                                            <Button
-                                                variant="ghost"
-                                                size="icon"
-                                                class="opacity-0 hover:bg-transparent hover:text-primary group-hover/row:opacity-100 group-focus-within/row:opacity-100 [@media(hover:none)]:opacity-100"
-                                                :aria-label="`${t('bridge.newSession')} · ${group.name}`"
-                                                @click.stop="createThread(group.chatId)"
-                                            >
-                                                <Icon name="askx-actions:add" />
-                                            </Button>
-                                        </div>
-                                        <CollapsibleContent class="overflow-hidden data-[state=open]:animate-collapsible-down data-[state=closed]:animate-collapsible-up motion-reduce:animate-none">
-                                            <div class="ml-3 border-l pt-1 pl-2">
-                                                <CsProgressiveList
-                                                    v-slot="{ items: visibleProjects }"
-                                                    :items="group.projects"
-                                                    :expanded="groupExpanded"
-                                                    :label="t('bridge.showMoreProjects', { name: group.name })"
-                                                    chunk-class="space-y-1"
-                                                    batch-class="pt-1"
-                                                >
-                                                    <CollapsibleRoot
-                                                        v-for="entry in visibleProjects"
-                                                        :key="entry.project.path"
-                                                        v-slot="{ open: projectExpanded }"
-                                                        :default-open="entry.project.path === group.projects[0]?.project.path"
-                                                        :unmount-on-hide="false"
-                                                    >
-                                                        <div
-                                                            class="group/row flex items-center gap-1 rounded-lg transition-colors hover:bg-muted"
-                                                            :class="entry.project.path === selectedProjectPath && group.chatId === selectedChatId ? 'bg-muted' : ''"
-                                                        >
-                                                            <CollapsibleTrigger as-child>
-                                                                <Button
-                                                                    variant="ghost"
-                                                                    :size="36"
-                                                                    class="min-w-0 flex-1 justify-start gap-2 px-2 text-[13px] hover:bg-transparent active:bg-transparent"
-                                                                    :class="entry.project.path === selectedProjectPath && group.chatId === selectedChatId ? 'text-primary' : ''"
-                                                                    :aria-label="t(projectExpanded ? 'bridge.collapseItem' : 'bridge.expandItem', { name: entry.project.name })"
-                                                                >
-                                                                    <Icon
-                                                                        name="askx-objects:folder"
-                                                                        class="size-4 shrink-0"
-                                                                    />
-                                                                    <span
-                                                                        class="min-w-0 truncate"
-                                                                        :title="entry.project.name"
-                                                                    >{{ entry.project.name }}</span>
-                                                                    <span
-                                                                        v-if="!entry.available"
-                                                                        class="inline-flex shrink-0 items-center gap-1 text-[10px] text-destructive"
-                                                                        :title="t('bridge.projectUnavailableHint')"
-                                                                    >
-                                                                        <Icon
-                                                                            name="askx-status:error"
-                                                                            class="size-3"
-                                                                        />{{ t('bridge.projectUnavailable') }}
-                                                                    </span>
-                                                                    <span
-                                                                        v-else-if="!entry.active"
-                                                                        class="shrink-0 text-[10px] text-muted-foreground"
-                                                                    >{{ t('bridge.history') }}</span>
-                                                                </Button>
-                                                            </CollapsibleTrigger>
-
-                                                            <BusBridgeItemMenu
-                                                                kind="project"
-                                                                hover-only
-                                                                :mutations-disabled="!entry.available"
-                                                                :item-id="entry.project.path"
-                                                                :label="entry.project.name"
-                                                                @settings="openProjectSettings({ kind: 'group', chatId: group.chatId, onSaved: loadCatalog })"
-                                                                @changed="catalogChanged"
-                                                            />
-                                                            <Button
-                                                                v-if="entry.active"
-                                                                variant="ghost"
-                                                                size="icon"
-                                                                class="opacity-0 hover:bg-transparent hover:text-primary group-hover/row:opacity-100 group-focus-within/row:opacity-100 [@media(hover:none)]:opacity-100"
-                                                                :aria-label="`${t('bridge.newSession')} · ${entry.project.name}`"
-                                                                @click.stop="createThread(group.chatId)"
-                                                            >
-                                                                <Icon name="askx-actions:add" />
-                                                            </Button>
-                                                        </div>
-                                                        <CollapsibleContent class="overflow-hidden data-[state=open]:animate-collapsible-down data-[state=closed]:animate-collapsible-up motion-reduce:animate-none">
-                                                            <div class="ml-2 border-l border-border/70 pt-1 pl-2">
-                                                                <CsProgressiveList
-                                                                    v-slot="{ items: visibleThreads }"
-                                                                    :items="entry.sessions"
-                                                                    :expanded="projectExpanded"
-                                                                    :label="t('bridge.showMoreThreads', { name: entry.project.name })"
-                                                                    chunk-class="space-y-0.5"
-                                                                    batch-class="pt-0.5"
-                                                                >
-                                                                    <div
-                                                                        v-for="thread in visibleThreads"
-                                                                        :key="thread.id"
-                                                                        class="flex items-center gap-1 rounded-lg transition-colors hover:bg-muted"
-                                                                        :class="thread.id === selectedThreadId ? 'bg-primary/10' : ''"
-                                                                    >
-                                                                        <Button
-                                                                            variant="ghost"
-                                                                            :size="36"
-                                                                            class="min-w-0 flex-1 justify-start px-2 text-left text-[13px] hover:bg-transparent active:bg-transparent"
-                                                                            :class="thread.id === selectedThreadId ? 'text-primary' : ''"
-                                                                            @click="selectThread(group, entry, thread)"
-                                                                        >
-                                                                            <Icon
-                                                                                name="askx-objects:chat"
-                                                                                class="size-3.5 shrink-0"
-                                                                            /><span
-                                                                                class="min-w-0 truncate"
-                                                                                :title="thread.title || thread.id"
-                                                                            >{{ thread.title || thread.id }}</span>
-                                                                        </Button>
-                                                                        <BusBridgeItemMenu
-                                                                            kind="thread"
-                                                                            :disabled="!entry.available"
-                                                                            :item-id="thread.id"
-                                                                            :project-path="entry.project.path"
-                                                                            :label="thread.title || thread.id"
-                                                                            @changed="catalogChanged"
-                                                                        />
-                                                                    </div>
-                                                                </CsProgressiveList>
-                                                            </div>
-                                                        </CollapsibleContent>
-                                                    </CollapsibleRoot>
-                                                </CsProgressiveList>
-                                                <div
-                                                    v-if="!group.projects.length"
-                                                    class="px-2 py-2 text-xs text-muted-foreground"
-                                                >
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="xs"
-                                                        class="block font-normal"
-                                                        @click="openProjectSettings({ kind: 'group', chatId: group.chatId, onSaved: loadCatalog })"
-                                                    >
-                                                        {{ t('bridge.linkProjects') }}
-                                                    </Button>
-                                                </div>
-                                            </div>
-                                        </CollapsibleContent>
-                                    </CollapsibleRoot>
-                                </template>
-                                <template #preview="{ item }">
-                                    <div class="flex min-w-0 items-center gap-2 text-sm font-semibold">
-                                        <Icon
-                                            name="askx-objects:users"
-                                            class="size-4 shrink-0"
-                                        />
-                                        <span class="truncate">{{ item.name }}</span>
-                                    </div>
-                                </template>
-                            </CsDraggable>
-                        </div>
-                    </ScrollArea>
+                    <BusBridgeCatalogTree
+                        v-model:ordered-groups="orderedGroups"
+                        :catalog-loaded="catalogLoaded"
+                        :catalog-error="catalogError"
+                        :sidebar-groups-length="sidebarGroups.length"
+                        :selected-chat-id="selectedChatId"
+                        :selected-project-path="selectedProjectPath"
+                        :selected-thread-id="selectedThreadId"
+                        :is-group-open="isGroupOpen"
+                        :set-group-open="setGroupOpen"
+                        :group-drag-options="groupDragOptions"
+                        :guard-group-click="guardGroupClick"
+                        :reset-group-click-guard="resetGroupClickGuard"
+                        :reorder-group="reorderGroup"
+                        @select-thread="selectThread"
+                        @create-thread="createThread"
+                        @open-project-settings="openGroupProjectSettings"
+                        @catalog-changed="catalogChanged"
+                    />
                 </div>
             </aside>
+
+            <Drawer
+                v-model:open="mobileDrawerOpen"
+                direction="left"
+                :should-scale-background="false"
+                :handle-only="true"
+            >
+                <DrawerContent class="flex h-dvh max-h-dvh w-[min(85vw,20rem)] max-w-none flex-col overflow-hidden rounded-r-2xl border-r border-border/60 bg-card p-0 lg:hidden">
+                    <DrawerTitle class="sr-only">
+                        {{ t('common.bridgeNav') }}
+                    </DrawerTitle>
+                    <DrawerDescription class="sr-only">
+                        {{ t('bridge.managerEyebrow') }}
+                    </DrawerDescription>
+                    <header class="flex shrink-0 items-center gap-3 border-b border-border/60 px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-2">
+                                <p class="truncate text-base font-semibold">
+                                    {{ t('common.bridgeNav') }}
+                                </p>
+                                <span
+                                    class="size-2 shrink-0 rounded-full"
+                                    :class="statusIndicator.colorClass"
+                                    aria-hidden="true"
+                                />
+                            </div>
+                            <p class="truncate text-xs text-muted-foreground">
+                                {{ statusLabel }}
+                            </p>
+                        </div>
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            :aria-label="t('common.closeNavigation')"
+                            @click="mobileDrawerOpen = false"
+                        >
+                            <Icon name="askx-actions:close" />
+                        </Button>
+                    </header>
+
+                    <BusBridgeCatalogTree
+                        v-model:ordered-groups="orderedGroups"
+                        :catalog-loaded="catalogLoaded"
+                        :catalog-error="catalogError"
+                        :sidebar-groups-length="sidebarGroups.length"
+                        :selected-chat-id="selectedChatId"
+                        :selected-project-path="selectedProjectPath"
+                        :selected-thread-id="selectedThreadId"
+                        :is-group-open="isGroupOpen"
+                        :set-group-open="setGroupOpen"
+                        :group-drag-options="groupDragOptions"
+                        :guard-group-click="guardGroupClick"
+                        :reset-group-click-guard="resetGroupClickGuard"
+                        :reorder-group="reorderGroup"
+                        @select-thread="selectThread"
+                        @create-thread="createThread"
+                        @open-project-settings="openGroupProjectSettings"
+                        @catalog-changed="catalogChanged"
+                    />
+
+                    <nav
+                        class="grid shrink-0 grid-cols-4 gap-1 border-t border-border/60 bg-muted/40 p-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+                        :aria-label="t('common.bridgeNav')"
+                    >
+                        <Button
+                            as-child
+                            variant="ghost"
+                            class="h-auto min-w-0 flex-col gap-1 rounded-xl px-1 py-1.5 text-[11px] font-medium text-muted-foreground"
+                        >
+                            <NuxtLink
+                                :to="localePath('/')"
+                                @click="mobileDrawerOpen = false"
+                            >
+                                <Icon
+                                    name="askx-navigation:home-alt"
+                                    class="size-4 shrink-0"
+                                />
+                                <span class="max-w-full truncate">{{ t('layout.homeTitle') }}</span>
+                            </NuxtLink>
+                        </Button>
+                        <Button
+                            variant="ghost"
+                            class="h-auto min-w-0 flex-col gap-1 rounded-xl bg-card px-1 py-1.5 text-[11px] font-medium text-primary shadow-2xs"
+                            aria-current="page"
+                            @click="mobileDrawerOpen = false"
+                        >
+                            <Icon
+                                name="askx-objects:chat"
+                                class="size-4 shrink-0"
+                            />
+                            <span class="max-w-full truncate">{{ t('bridge.sessionsNav') }}</span>
+                        </Button>
+                        <Button
+                            as-child
+                            variant="ghost"
+                            class="h-auto min-w-0 flex-col gap-1 rounded-xl px-1 py-1.5 text-[11px] font-medium text-muted-foreground"
+                        >
+                            <NuxtLink
+                                :to="localePath('/bridge/management')"
+                                @click="mobileDrawerOpen = false"
+                            >
+                                <Icon
+                                    name="askx-objects:project-management"
+                                    class="size-4 shrink-0"
+                                />
+                                <span class="max-w-full truncate">{{ t('bridge.managementNav') }}</span>
+                            </NuxtLink>
+                        </Button>
+                        <Button
+                            variant="ghost"
+                            class="h-auto min-w-0 flex-col gap-1 rounded-xl px-1 py-1.5 text-[11px] font-medium text-muted-foreground"
+                            @click="openSettingsFromDrawer"
+                        >
+                            <Icon
+                                name="askx-actions:settings"
+                                class="size-4 shrink-0"
+                            />
+                            <span class="max-w-full truncate">{{ t('bridge.settingsNav') }}</span>
+                        </Button>
+                    </nav>
+                </DrawerContent>
+            </Drawer>
 
             <BusBridgeAgent
                 ref="conversationPanel"
                 :title="selectedThread?.title || t('bridge.newSession')"
+                :subtitle="headerSubtitle"
                 :read-only="readOnly"
                 :rename="renameConversation"
             >
+                <template #header-leading>
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        class="relative shrink-0 lg:hidden"
+                        :aria-label="t('common.openNavigation')"
+                        @click="mobileDrawerOpen = true"
+                    >
+                        <Icon
+                            name="askx-navigation:menu"
+                            class="size-5"
+                        />
+                        <span
+                            class="absolute right-1.5 top-1.5 size-2 rounded-full ring-2 ring-background"
+                            :class="statusIndicator.colorClass"
+                            aria-hidden="true"
+                        />
+                    </Button>
+                </template>
+                <template #header-trailing>
+                    <Button
+                        type="button"
+                        size="icon"
+                        shape="pill"
+                        class="shrink-0 lg:hidden"
+                        :aria-label="t('bridge.newSession')"
+                        @click="createThread()"
+                    >
+                        <Icon name="askx-actions:add" />
+                    </Button>
+                </template>
                 <template
                     v-if="!selectedThreadId"
                     #composer-context
