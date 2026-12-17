@@ -1,8 +1,9 @@
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { persistLocalBridgeAttachment } from '@askx/module-feishu-bridge/attachment-store'
 import { bridgeAttachmentLimits } from '@askx/module-feishu-bridge/conversation-contract'
 
 /** 模拟现有关系与执行所有者，文件存储使用真实临时目录。 */
@@ -91,4 +92,61 @@ test('单个轮次允许 20 个附件，第 21 个在启动轮次前被拒绝', 
     expect(mocks.manager.startTurn).not.toHaveBeenCalled()
     await expect(send({ threadId: 'thread', body: { ...body, attachmentIds: body.attachmentIds.slice(0, 20) } } as never)).resolves.toMatchObject({ turnId: 'turn' })
     expect(mocks.manager.startTurn.mock.calls[0]?.[5]).toHaveLength(20)
+})
+
+test('飞书端落盘的 PNG 与 GIF 可通过预览与下载接口按作用域流式读取', async () => {
+    const sourceDir = await mkdtemp(join(tmpdir(), 'askx-feishu-src-'))
+    const pngBytes = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex')
+    const gifBytes = Buffer.from('GIF89a\x01\x00\x01\x00', 'latin1')
+    const pngPath = join(sourceDir, '0-a.png')
+    const gifPath = join(sourceDir, '1-b.gif')
+    await writeFile(pngPath, pngBytes)
+    await writeFile(gifPath, gifBytes)
+
+    try {
+        const scope = { ...context, threadId: 'thread' }
+        const savedPng = await persistLocalBridgeAttachment(directory, scope, pngPath, 'feishu-image-1.png', { markSubmitted: true })
+        const savedGif = await persistLocalBridgeAttachment(directory, scope, gifPath, 'error.gif', { markSubmitted: true })
+
+        const headers = new Map<string, string | number>()
+        vi.stubGlobal('setResponseHeader', (_event: unknown, key: string, value: string | number) => { headers.set(key, value) })
+        vi.stubGlobal('sendStream', async (_event: unknown, stream: AsyncIterable<Buffer>) => {
+            const chunks: Buffer[] = []
+            for await (const chunk of stream) chunks.push(chunk)
+            return Buffer.concat(chunks)
+        })
+
+        const { default: getAttachment } = await import('./threads/[threadId]/attachments/[attachmentId].get')
+        const invokeGet = async (params: { threadId: string, attachmentId: string, download?: '0' | '1' }) => {
+            headers.clear()
+            vi.stubGlobal('getRouterParam', (_event: unknown, key: string) => key === 'threadId' ? params.threadId : params.attachmentId)
+            vi.stubGlobal('getQuery', () => ({ ...context, ...(params.download ? { download: params.download } : {}) }))
+            vi.stubGlobal('getHeader', () => undefined)
+            return await getAttachment({ node: { res: { statusCode: 200 } } } as never) as Buffer
+        }
+
+        const inlinePng = await invokeGet({ threadId: 'thread', attachmentId: savedPng.id })
+        expect(inlinePng).toEqual(pngBytes)
+        expect(headers.get('Content-Type')).toBe('image/png')
+        expect(headers.get('Content-Disposition')).toContain('inline;')
+        expect(headers.get('X-Content-Type-Options')).toBe('nosniff')
+        expect(headers.get('Cache-Control')).toBe('private, max-age=3600')
+
+        const inlineGif = await invokeGet({ threadId: 'thread', attachmentId: savedGif.id })
+        expect(inlineGif).toEqual(gifBytes)
+        expect(headers.get('Content-Type')).toBe('image/gif')
+        expect(headers.get('Content-Disposition')).toContain('inline;')
+
+        const downloadGif = await invokeGet({ threadId: 'thread', attachmentId: savedGif.id, download: '1' })
+        expect(downloadGif).toEqual(gifBytes)
+        expect(headers.get('Content-Disposition')).toContain('attachment;')
+
+        await expect(invokeGet({ threadId: 'other', attachmentId: savedPng.id })).rejects.toMatchObject({
+            statusCode: 404,
+            data: { code: 'attachment_not_found' },
+        })
+    }
+    finally {
+        await rm(sourceDir, { recursive: true, force: true })
+    }
 })

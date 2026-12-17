@@ -21,6 +21,14 @@ export function parseRegistrationRequest(event, { botOpenId, registrationOwnerOp
   };
 }
 
+/** 受支持的飞书群图片文件名扩展名（涵盖发图及以图片文件发送的常见格式）。 */
+const SUPPORTED_IMAGE_FILE_EXTENSION = /\.(?:png|jpe?g|webp|gif)$/i;
+
+/** 判断飞书文件消息携带的文件名是否为受支持的图片。 */
+function isSupportedImageFileName(name) {
+  return typeof name === "string" && SUPPORTED_IMAGE_FILE_EXTENSION.test(name.trim());
+}
+
 export function parseMentionedMessage(event, { chatIds, botOpenId }) {
   const message = event?.message;
   if (!chatIds.includes(message?.chat_id) || message.chat_type !== "group") return null;
@@ -40,6 +48,18 @@ export function parseMentionedMessage(event, { chatIds, botOpenId }) {
       chatId: message.chat_id,
       senderId: event.sender.sender_id.open_id,
       imageKeys: [payload.image_key],
+      imageResources: [{ messageId: message.message_id, fileKey: payload.image_key, resourceType: "image" }],
+    };
+  }
+  if (message.message_type === "file") {
+    if (typeof payload.file_key !== "string" || !payload.file_key || !isSupportedImageFileName(payload.file_name)) return null;
+    return {
+      kind: "image",
+      messageId: message.message_id,
+      chatId: message.chat_id,
+      senderId: event.sender.sender_id.open_id,
+      imageKeys: [payload.file_key],
+      imageResources: [{ messageId: message.message_id, fileKey: payload.file_key, resourceType: "file", fileName: payload.file_name }],
     };
   }
   if (!["text", "post"].includes(message.message_type)) return null;
@@ -70,15 +90,28 @@ export function parseMentionedMessage(event, { chatIds, botOpenId }) {
           line += href ? `${label} (${href})` : label;
         }
         else if (["md", "lark_md"].includes(part?.tag)) line += String(part.text ?? part.content ?? "");
-        else if (part?.tag === "img" && typeof part.image_key === "string") imageKeys.push(part.image_key);
+        else if (part?.tag === "img" && typeof part.image_key === "string" && part.image_key) imageKeys.push(part.image_key);
       }
       if (line.trim()) lines.push(line.trim());
     }
-    if (!mentions.length && !mentionedInPost) return null;
     text = [post.title, ...lines].filter(Boolean).join("\n");
+    if (!mentions.length && !mentionedInPost) {
+      // 用户先发送纯图片富文本气泡再紧接着 @机器人 时，保留图片进入待关联窗口。
+      if (!text.trim() && imageKeys.length > 0) {
+        return {
+          kind: "image",
+          messageId: message.message_id,
+          chatId: message.chat_id,
+          senderId: event.sender.sender_id.open_id,
+          imageKeys,
+          imageResources: imageKeys.map((fileKey) => ({ messageId: message.message_id, fileKey, resourceType: "image" })),
+        };
+      }
+      return null;
+    }
   }
   text = text.trim();
-  if (!text && !imageKeys.length) return null;
+  const imageResources = imageKeys.map((fileKey) => ({ messageId: message.message_id, fileKey, resourceType: "image" }));
   return {
     kind: "prompt",
     messageId: message.message_id,
@@ -86,6 +119,7 @@ export function parseMentionedMessage(event, { chatIds, botOpenId }) {
     senderId: event.sender.sender_id.open_id,
     text,
     imageKeys,
+    imageResources,
     parentId: message.parent_id,
     rootId: message.root_id,
   };
@@ -93,15 +127,34 @@ export function parseMentionedMessage(event, { chatIds, botOpenId }) {
 
 export function referencedContent(item) {
   let payload;
-  try { payload = JSON.parse(item.body?.content ?? "{}"); } catch { return { text: "[无法解析的引用消息]", imageKeys: [] }; }
+  try { payload = JSON.parse(item.body?.content ?? "{}"); } catch { return { text: "[无法解析的引用消息]", imageKeys: [], imageResources: [] }; }
   if (item.msg_type === "image") {
-    return { text: "[图片]", imageKeys: typeof payload.image_key === "string" ? [payload.image_key] : [] };
+    const imageKeys = typeof payload.image_key === "string" && payload.image_key ? [payload.image_key] : [];
+    return {
+      text: "[图片]",
+      imageKeys,
+      imageResources: imageKeys.map((fileKey) => ({ messageId: item.message_id, fileKey, resourceType: "image" })),
+    };
   }
-  if (item.msg_type === "text") return { text: String(payload.text ?? ""), imageKeys: [] };
+  if (item.msg_type === "file") {
+    if (typeof payload.file_key === "string" && payload.file_key && isSupportedImageFileName(payload.file_name)) {
+      return {
+        text: `[图片文件: ${payload.file_name}]`,
+        imageKeys: [payload.file_key],
+        imageResources: [{ messageId: item.message_id, fileKey: payload.file_key, resourceType: "file", fileName: payload.file_name }],
+      };
+    }
+    return {
+      text: typeof payload.file_name === "string" && payload.file_name ? `[文件: ${payload.file_name}]` : "[文件消息]",
+      imageKeys: [],
+      imageResources: [],
+    };
+  }
+  if (item.msg_type === "text") return { text: String(payload.text ?? ""), imageKeys: [], imageResources: [] };
   if (item.msg_type === "post") {
     const candidates = [payload, payload.post, ...Object.values(payload), ...Object.values(payload.post ?? {})];
     const post = candidates.find((value) => Array.isArray(value?.content));
-    if (!post) return { text: "[富文本消息]", imageKeys: [] };
+    if (!post) return { text: "[富文本消息]", imageKeys: [], imageResources: [] };
     const imageKeys = [];
     const text = [post.title];
     for (const row of post.content) {
@@ -113,7 +166,11 @@ export function referencedContent(item) {
         return "";
       }).join(""));
     }
-    return { text: text.filter(Boolean).join("\n"), imageKeys };
+    return {
+      text: text.filter(Boolean).join("\n"),
+      imageKeys,
+      imageResources: imageKeys.map((fileKey) => ({ messageId: item.message_id, fileKey, resourceType: "image" })),
+    };
   }
   const links = [];
   const visit = (value, depth = 0) => {
@@ -133,6 +190,7 @@ export function referencedContent(item) {
   return {
     text: uniqueLinks.length ? `[${item.msg_type ?? "未知类型"}消息]\n${uniqueLinks.join("\n")}` : `[${item.msg_type ?? "未知类型"}消息]`,
     imageKeys: [],
+    imageResources: [],
   };
 }
 
