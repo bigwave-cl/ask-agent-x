@@ -7,12 +7,24 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./platform-registry": {
+      "types": "./dist/platform-registry.d.ts",
+      "import": "./dist/platform-registry.js"
+    },
+    "./user-platforms-store": {
+      "types": "./dist/user-platforms-store.d.ts",
+      "import": "./dist/user-platforms-store.js"
     }
   },
   "scripts": {
-    "build": "tsup src/index.ts --format esm --dts --clean",
-    "dev": "tsup src/index.ts --format esm --dts --watch",
+    "build": "tsup src/index.ts src/platform-registry.ts src/user-platforms-store.ts --format esm --dts --clean",
+    "dev": "tsup src/index.ts src/platform-registry.ts src/user-platforms-store.ts --format esm --dts --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@askx/core": "workspace:*",
+    "zod": "^3.24.1"
   }
 }

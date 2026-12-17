@@ -1,0 +1,225 @@
+[
+  {
+    "id": "agents",
+    "role": "shared",
+    "name": "Agents shared",
+    "skillsDir": {
+      "posix": "~/.agents/skills",
+      "windows": "%USERPROFILE%\\.agents\\skills"
+    },
+    "detection": {
+      "markers": {
+        "darwin": ["~/.agents/skills"],
+        "linux": ["~/.agents/skills"],
+        "win32": ["%USERPROFILE%\\.agents\\skills"]
+      }
+    },
+    "capabilities": {
+      "rootSymlink": true,
+      "copySync": true,
+      "layout": "flat-with-local-subdir"
+    },
+    "notes": ["Shared discovery directory; not a standalone Agent installation."]
+  },
+  {
+    "id": "codex",
+    "role": "agent",
+    "name": "ChatGPT / Codex",
+    "iconKey": "chatgpt-codex",
+    "skillsDir": {
+      "posix": "~/.codex/skills",
+      "windows": "%USERPROFILE%\\.codex\\skills"
+    },
+    "detection": {
+      "command": "codex",
+      "markers": {
+        "darwin": ["~/.codex", "~/Applications/Codex.app", "/Applications/Codex.app", "~/Applications/ChatGPT.app", "/Applications/ChatGPT.app"],
+        "linux": ["~/.codex", "~/.local/share/applications/codex.desktop", "~/.local/share/applications/chatgpt.desktop"],
+        "win32": ["%USERPROFILE%\\.codex", "%USERPROFILE%\\AppData\\Local\\Programs\\Codex", "%USERPROFILE%\\AppData\\Local\\Programs\\ChatGPT"]
+      }
+    },
+    "capabilities": {
+      "rootSymlink": true,
+      "copySync": true,
+      "layout": "flat-with-local-subdir"
+    }
+  },
+  {
+    "id": "claude",
+    "role": "agent",
+    "name": "Claude / Claude Code",
+    "iconKey": "claude-code",
+    "skillsDir": {
+      "posix": "~/.claude/skills",
+      "windows": "%USERPROFILE%\\.claude\\skills"
+    },
+    "detection": {
+      "command": "claude",
+      "markers": {
+        "darwin": ["~/.claude", "~/Applications/Claude.app", "/Applications/Claude.app"],
+        "linux": ["~/.claude", "~/.local/share/applications/claude.desktop"],
+        "win32": ["%USERPROFILE%\\.claude", "%USERPROFILE%\\AppData\\Local\\Programs\\Claude"]
+      }
+    },
+    "capabilities": {
+      "rootSymlink": true,
+      "copySync": true,
+      "layout": "flat-with-local-subdir"
+    }
+  },
+  {
+    "id": "cursor",
+    "role": "agent",
+    "name": "Cursor",
+    "iconKey": "cursor",
+    "skillsDir": {
+      "posix": "~/.cursor/skills",
+      "windows": "%USERPROFILE%\\.cursor\\skills"
+    },
+    "detection": {
+      "command": "cursor",
+      "markers": {
+        "darwin": ["~/.cursor", "~/Applications/Cursor.app", "/Applications/Cursor.app"],
+        "linux": ["~/.cursor", "~/.local/share/applications/cursor.desktop"],
+        "win32": ["%USERPROFILE%\\.cursor", "%USERPROFILE%\\AppData\\Local\\Programs\\Cursor"]
+      }
+    },
+    "capabilities": {
+      "rootSymlink": true,
+      "copySync": true,
+      "layout": "flat-with-local-subdir"
+    },
+    "notes": ["Cursor may discover Skills from additional compatible directories."]
+  },
+  {
+    "id": "antigravity",
+    "role": "agent",
+    "name": "Antigravity",
+    "skillsDir": {
+      "posix": "~/.gemini/antigravity/skills",
+      "windows": "%USERPROFILE%\\.gemini\\antigravity\\skills"
+    },
+    "detection": {
+      "command": "agy",
+      "markers": {
+        "darwin": ["~/.gemini/antigravity", "~/Applications/Antigravity.app", "/Applications/Antigravity.app"],
+        "linux": ["~/.gemini/antigravity", "~/.local/share/applications/antigravity.desktop"],
+        "win32": ["%USERPROFILE%\\.gemini\\antigravity", "%USERPROFILE%\\AppData\\Local\\Programs\\Antigravity"]
+      }
+    },
+    "capabilities": {
+      "rootSymlink": true,
+      "copySync": true,
+      "layout": "flat-with-local-subdir"
+    }
+  },
+  {
+    "id": "gemini",
+    "role": "agent",
+    "name": "Gemini CLI",
+    "skillsDir": {
+      "posix": "~/.gemini/skills",
+      "windows": "%USERPROFILE%\\.gemini\\skills"
+    },
+    "detection": {
+      "command": "gemini",
+      "markers": {
+        "darwin": ["~/.gemini"],
+        "linux": ["~/.gemini"],
+        "win32": ["%USERPROFILE%\\.gemini"]
+      }
+    },
+    "capabilities": {
+      "rootSymlink": true,
+      "copySync": true,
+      "layout": "flat-with-local-subdir"
+    }
+  },
+  {
+    "id": "openclaw",
+    "role": "agent",
+    "name": "OpenClaw",
+    "skillsDir": {
+      "posix": "~/.openclaw/skills",
+      "windows": "%USERPROFILE%\\.openclaw\\skills"
+    },
+    "detection": {
+      "command": "openclaw",
+      "markers": {
+        "darwin": ["~/.openclaw"],
+        "linux": ["~/.openclaw"],
+        "win32": ["%USERPROFILE%\\.openclaw"]
+      }
+    },
+    "capabilities": {
+      "rootSymlink": true,
+      "copySync": true,
+      "layout": "flat-with-local-subdir"
+    }
+  },
+  {
+    "id": "windsurf",
+    "role": "agent",
+    "name": "Windsurf",
+    "skillsDir": {
+      "posix": "~/.codeium/windsurf/skills",
+      "windows": "%USERPROFILE%\\.codeium\\windsurf\\skills"
+    },
+    "detection": {
+      "command": "windsurf",
+      "markers": {
+        "darwin": ["~/.codeium/windsurf", "~/Applications/Windsurf.app", "/Applications/Windsurf.app"],
+        "linux": ["~/.codeium/windsurf", "~/.local/share/applications/windsurf.desktop"],
+        "win32": ["%USERPROFILE%\\.codeium\\windsurf", "%USERPROFILE%\\AppData\\Local\\Programs\\Windsurf"]
+      }
+    },
+    "capabilities": {
+      "rootSymlink": true,
+      "copySync": true,
+      "layout": "flat-with-local-subdir"
+    }
+  },
+  {
+    "id": "cline",
+    "role": "agent",
+    "name": "Cline",
+    "skillsDir": {
+      "posix": "~/.cline/skills",
+      "windows": "%USERPROFILE%\\.cline\\skills"
+    },
+    "detection": {
+      "markers": {
+        "darwin": ["~/.cline"],
+        "linux": ["~/.cline"],
+        "win32": ["%USERPROFILE%\\.cline"]
+      }
+    },
+    "capabilities": {
+      "rootSymlink": true,
+      "copySync": true,
+      "layout": "flat-with-local-subdir"
+    }
+  },
+  {
+    "id": "opencode",
+    "role": "agent",
+    "name": "OpenCode",
+    "skillsDir": {
+      "posix": "~/.config/opencode/skills",
+      "windows": "%USERPROFILE%\\.config\\opencode\\skills"
+    },
+    "detection": {
+      "command": "opencode",
+      "markers": {
+        "darwin": ["~/.config/opencode"],
+        "linux": ["~/.config/opencode"],
+        "win32": ["%USERPROFILE%\\.config\\opencode"]
+      }
+    },
+    "capabilities": {
+      "rootSymlink": true,
+      "copySync": true,
+      "layout": "flat-with-local-subdir"
+    }
+  }
+]

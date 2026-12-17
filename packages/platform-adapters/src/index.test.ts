@@ -5,12 +5,18 @@ import { describe, expect, it } from 'vitest'
 import { detectPlatforms, managedDirectoryLinkType, platformDescriptors } from './index.js'
 
 describe('platformDescriptors', () => {
-  it('为 macOS 生成 POSIX 用户级 Skills 目录', () => {
+  it('为 macOS 生成 POSIX 用户级 Skills 目录并包含全部内置预置平台', () => {
     const descriptors = platformDescriptors('/Users/demo', 'posix')
 
     expect(descriptors.find((platform) => platform.id === 'codex')?.skillsDir).toBe('/Users/demo/.codex/skills')
     expect(descriptors.find((platform) => platform.id === 'claude')?.skillsDir).toBe('/Users/demo/.claude/skills')
     expect(descriptors.find((platform) => platform.id === 'cursor')?.skillsDir).toBe('/Users/demo/.cursor/skills')
+    expect(descriptors.find((platform) => platform.id === 'antigravity')?.skillsDir).toBe('/Users/demo/.gemini/antigravity/skills')
+    expect(descriptors.find((platform) => platform.id === 'gemini')?.skillsDir).toBe('/Users/demo/.gemini/skills')
+    expect(descriptors.find((platform) => platform.id === 'openclaw')?.skillsDir).toBe('/Users/demo/.openclaw/skills')
+    expect(descriptors.find((platform) => platform.id === 'windsurf')?.skillsDir).toBe('/Users/demo/.codeium/windsurf/skills')
+    expect(descriptors.find((platform) => platform.id === 'cline')?.skillsDir).toBe('/Users/demo/.cline/skills')
+    expect(descriptors.find((platform) => platform.id === 'opencode')?.skillsDir).toBe('/Users/demo/.config/opencode/skills')
   })
 
   it('为 Windows 生成 win32 用户级 Skills 目录', () => {
@@ -19,6 +25,8 @@ describe('platformDescriptors', () => {
     expect(descriptors.find((platform) => platform.id === 'codex')?.skillsDir).toBe('C:\\Users\\demo\\.codex\\skills')
     expect(descriptors.find((platform) => platform.id === 'claude')?.skillsDir).toBe('C:\\Users\\demo\\.claude\\skills')
     expect(descriptors.find((platform) => platform.id === 'cursor')?.skillsDir).toBe('C:\\Users\\demo\\.cursor\\skills')
+    expect(descriptors.find((platform) => platform.id === 'windsurf')?.skillsDir).toBe('C:\\Users\\demo\\.codeium\\windsurf\\skills')
+    expect(descriptors.find((platform) => platform.id === 'opencode')?.skillsDir).toBe('C:\\Users\\demo\\.config\\opencode\\skills')
   })
 
   it('macOS 使用目录软链，Windows 使用目录 junction', () => {
