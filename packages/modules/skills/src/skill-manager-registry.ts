@@ -1,14 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { stableHash, type UserConsent } from '@askx/core'
+import { withFileLock } from '@askx/core/file-lock'
 import { z } from 'zod'
 import { ASKX_SKILL_MANAGER_NAME } from './skill-manager-metadata.js'
 import type { SkillManagementOverview } from './skill-management-manager.js'
-
-const LOCK_MAX_AGE_MS = 30_000
-const LOCK_RETRY_MS = 40
-const LOCK_RETRIES = 75
 
 /** Registry 同步目标状态。 */
 export const skillRegistryTargetStatusSchema = z.enum(['linked', 'copied', 'stale', 'conflict', 'failed'])
@@ -228,18 +225,19 @@ export class SkillManagerRegistryStore {
   /** 以 revision 校验和原子替换方式写入 registry。 */
   async write(next: AskxSkillRegistry, expectedRevision: number): Promise<AskxSkillRegistry> {
     await mkdir(join(this.dataDir, 'skills', ASKX_SKILL_MANAGER_NAME, 'registry'), { recursive: true, mode: 0o700 })
-    const release = await this.#acquireLock()
-    try {
-      const current = await this.read()
-      if ((current?.revision ?? 0) !== expectedRevision) throw new SkillRegistryConflictError(current)
-      const parsed = askxSkillRegistrySchema.parse({ ...next, revision: expectedRevision + 1, updated_at: new Date().toISOString() })
-      const temporaryPath = `${this.path}.${randomUUID()}.tmp`
-      await writeFile(temporaryPath, `${JSON.stringify(parsed, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
-      await rename(temporaryPath, this.path)
-      return parsed
-    } finally {
-      await release()
-    }
+    return withFileLock(
+      this.#lockPath,
+      async () => {
+        const current = await this.read()
+        if ((current?.revision ?? 0) !== expectedRevision) throw new SkillRegistryConflictError(current)
+        const parsed = askxSkillRegistrySchema.parse({ ...next, revision: expectedRevision + 1, updated_at: new Date().toISOString() })
+        const temporaryPath = `${this.path}.${randomUUID()}.tmp`
+        await writeFile(temporaryPath, `${JSON.stringify(parsed, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
+        await rename(temporaryPath, this.path)
+        return parsed
+      },
+      { timeoutMessage: '等待 Skill registry 写入锁超时。' },
+    )
   }
 
   /** 生成一次显式 usage 记录计划。 */
@@ -328,37 +326,5 @@ export class SkillManagerRegistryStore {
       targetStatuses,
       management,
     }
-  }
-
-  /** 获取 registry 独占写锁。 */
-  async #acquireLock(): Promise<() => Promise<void>> {
-    for (let attempt = 0; attempt < LOCK_RETRIES; attempt += 1) {
-      try {
-        const handle = await open(this.#lockPath, 'wx', 0o600)
-        await handle.writeFile(`${process.pid}\n${new Date().toISOString()}\n`)
-        await handle.close()
-        return async () => {
-          try {
-            await unlink(this.#lockPath)
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-          }
-        }
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-        try {
-          const lock = await stat(this.#lockPath)
-          if (Date.now() - lock.mtimeMs > LOCK_MAX_AGE_MS) {
-            await unlink(this.#lockPath)
-            continue
-          }
-        } catch (lockError) {
-          if ((lockError as NodeJS.ErrnoException).code === 'ENOENT') continue
-          throw lockError
-        }
-        await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS))
-      }
-    }
-    throw new Error('等待 Skill registry 写入锁超时。')
   }
 }

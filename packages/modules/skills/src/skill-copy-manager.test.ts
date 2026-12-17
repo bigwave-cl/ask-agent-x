@@ -22,12 +22,14 @@ async function createFixture() {
   const contentHash = await hashSkillDirectory(skillPath)
   const manifestStore = new SkillsManifestStore(dataDir)
   await manifestStore.write({
-    version: 2,
+    version: 4,
     revision: 0,
     initializedAt: new Date().toISOString(),
+    enabledPlatforms: ['claude'],
     lastScan: { scannedAt: new Date().toISOString(), fingerprint: 'fixture', platforms: ['claude'] },
     skills: [{ id: skillId, name: 'demo-skill', canonicalPath: skillPath, contentHash, updatedAt: new Date().toISOString() }],
-    platformBindings: [],
+    localSkills: [],
+    endpointBindings: [],
   }, 0)
   return { homeDir, dataDir, skillId, skillPath, contentHash, manifestStore }
 }
@@ -137,7 +139,7 @@ describe('单 Skill 安全同步', () => {
     const platformPath = join(fixture.homeDir, '.claude', 'skills')
     await fixture.manifestStore.write({
       ...manifest,
-      platformBindings: [{ platform: 'claude', path: platformPath, target: join(fixture.dataDir, 'skills'), updatedAt: new Date().toISOString() }],
+      endpointBindings: [{ platform: 'claude', source: 'builtin', name: 'Claude Code', path: platformPath, target: join(fixture.dataDir, 'skills'), updatedAt: new Date().toISOString() }],
     }, manifest.revision)
 
     await expect(createSkillCopyPlan(

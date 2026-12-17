@@ -26,9 +26,10 @@ async function createFixture(): Promise<{ root: string; dataDir: string; skillPa
   await writeFile(join(skillPath, 'SKILL.md'), '# Demo Skill\n\n保留这段业务内容。\n', 'utf8')
   const manifestStore = new SkillsManifestStore(dataDir)
   const manifest: SkillsManifest = {
-    version: 3,
+    version: 4,
     revision: 0,
     initializedAt: new Date().toISOString(),
+    enabledPlatforms: ['claude'],
     lastScan: { scannedAt: new Date().toISOString(), fingerprint: 'fixture', platforms: ['claude'] },
     skills: [{
       id: '10000000-0000-4000-8000-000000000001',
@@ -39,9 +40,7 @@ async function createFixture(): Promise<{ root: string; dataDir: string; skillPa
       updatedAt: new Date().toISOString(),
     }],
     localSkills: [],
-    customRoots: [],
-    platformBindings: [],
-    customLinkBindings: [],
+    endpointBindings: [],
   }
   await manifestStore.write(manifest, 0)
   await new SkillManagerRegistryStore(dataDir).createEmpty()

@@ -1,7 +1,7 @@
 import { access, lstat, mkdtemp, mkdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { stableHash, type UserConsent } from '@askx/core'
+import { SettingsStore, stableHash, type UserConsent } from '@askx/core'
 import { describe, expect, it, vi } from 'vitest'
 import { SkillsManager } from './skills-module.js'
 
@@ -28,14 +28,21 @@ describe('SkillsManager', () => {
     await symlink(externalTarget, join(homeDir, '.claude', 'skills'), 'dir')
     const manager = new SkillsManager({ homeDir, dataDir })
     const report = await manager.scan([])
-    const plan = await manager.planOnboarding({ platforms: [], detectionFingerprint: report.fingerprint, settingsRevision: 0, decisions: [], linkPlatforms: ['claude'], configurationStrategy: 'preserve' })
+    const plan = await manager.planOnboarding({
+      platforms: [],
+      detectionFingerprint: report.fingerprint,
+      settingsRevision: 0,
+      decisions: [],
+      linkPlatforms: ['claude'],
+      configurationStrategy: 'preserve',
+    })
 
-    expect(plan.platformOperations[0]).toMatchObject({ action: 'keep-external', externalLinkTarget: externalTarget })
+    expect(plan.endpointOperations[0]).toMatchObject({ action: 'keep-external', externalLinkTarget: externalTarget })
     const receipt = await manager.applyOnboarding(plan, 0, consent(plan))
 
-    expect(receipt.platformResults[0]?.status).toBe('skipped')
+    expect(receipt.endpointResults[0]?.status).toBe('skipped')
     expect(await readlink(join(homeDir, '.claude', 'skills'))).toBe(externalTarget)
-    expect((await manager.bootstrap()).platformBindings).toEqual([])
+    expect((await manager.bootstrap()).endpointBindings).toEqual([])
   })
 
   it('明确接管外部软链后取消绑定会恢复原软链', async () => {
@@ -48,16 +55,25 @@ describe('SkillsManager', () => {
     await symlink(externalTarget, platformPath, 'dir')
     const manager = new SkillsManager({ homeDir, dataDir })
     const report = await manager.scan([])
-    const plan = await manager.planOnboarding({ platforms: [], detectionFingerprint: report.fingerprint, settingsRevision: 0, decisions: [], linkPlatforms: ['claude'], takeoverPlatforms: ['claude'], configurationStrategy: 'preserve' })
+    const plan = await manager.planOnboarding({
+      platforms: [],
+      detectionFingerprint: report.fingerprint,
+      settingsRevision: 0,
+      decisions: [],
+      linkPlatforms: ['claude'],
+      takeoverPlatforms: ['claude'],
+      configurationStrategy: 'preserve',
+    })
 
-    expect(plan.platformOperations[0]?.action).toBe('takeover')
+    expect(plan.endpointOperations[0]?.action).toBe('takeover')
     await manager.applyOnboarding(plan, 0, consent(plan))
     expect(await readlink(platformPath)).toBe(join(dataDir, 'skills'))
 
-    const unlinkPlan = await manager.planPlatformLink('claude', 'suspend')
-    await manager.applyPlatformLink(unlinkPlan, consent(unlinkPlan))
+    const unlinkPlan = await manager.planEndpointLink('claude', 'suspend')
+    await manager.applyEndpointLink(unlinkPlan, consent(unlinkPlan))
     expect(await readlink(platformPath)).toBe(externalTarget)
   })
+
   it('旧版逐 Skill manifest 会要求迁移为平台根目录代理', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'askx-legacy-home-'))
     const dataDir = join(homeDir, '.askx')
@@ -75,22 +91,31 @@ describe('SkillsManager', () => {
 
     expect(bootstrap.initialized).toBe(false)
     expect(bootstrap.manifestRevision).toBe(3)
-    expect(bootstrap.platformBindings).toEqual([])
+    expect(bootstrap.endpointBindings).toEqual([])
   })
 
-  it('扫描为空时也能通过空计划完成初始化', async () => {
+  it('扫描为空时也能通过空计划完成初始化并同步共享设置', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'askx-empty-home-'))
     const dataDir = join(homeDir, '.askx')
     const manager = new SkillsManager({ homeDir, dataDir })
+    const settingsBefore = await new SettingsStore(dataDir).read()
     const report = await manager.scan(['codex'])
-    const plan = await manager.planOnboarding({ platforms: ['codex'], detectionFingerprint: report.fingerprint, settingsRevision: 0, decisions: [] })
+    const plan = await manager.planOnboarding({
+      platforms: ['codex'],
+      detectionFingerprint: report.fingerprint,
+      settingsRevision: settingsBefore.revision,
+      decisions: [],
+    })
 
-    const receipt = await manager.applyOnboarding(plan, 0, consent(plan))
+    const receipt = await manager.applyOnboarding(plan, settingsBefore.revision, consent(plan))
     const bootstrap = await manager.bootstrap()
+    const settingsAfter = await new SettingsStore(dataDir).read()
 
     expect(receipt.results).toEqual([])
     expect(bootstrap.initialized).toBe(true)
+    expect(bootstrap.enabledPlatforms).toEqual(['codex'])
     expect(bootstrap.canonicalSkillsDir).toBe(join(dataDir, 'skills'))
+    expect(settingsAfter.skills.platforms).toEqual(['codex'])
   })
 
   it('拒绝与 onboarding 计划指纹不匹配的授权', async () => {
@@ -130,7 +155,7 @@ describe('SkillsManager', () => {
     expect(await readlink(join(homeDir, '.codex', 'skills'))).toBe(join(dataDir, 'skills'))
   })
 
-  it('添加 Skill 时可以跳过平台软链并保存可移除的自定义扫描来源', async () => {
+  it('注册自定义 Agent 平台时可以只扫描不软链，移除后不再出现在目录并保留统一源 Skill', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'askx-custom-source-home-'))
     const dataDir = join(homeDir, '.askx')
     const customRoot = join(homeDir, 'shared-skills')
@@ -138,10 +163,12 @@ describe('SkillsManager', () => {
     await mkdir(join(customRoot, 'custom-demo'), { recursive: true })
     await writeFile(join(customRoot, 'custom-demo', 'SKILL.md'), '---\nname: custom-demo\ndescription: 自定义来源\n---\n')
     const manager = new SkillsManager({ homeDir, dataDir })
-    const report = await manager.scan(['codex'], [customRoot])
+    const addPlan = await manager.planUpsertPlatform({ id: 'shared-skills', name: 'Shared Skills', skillsDir: customRoot })
+    await manager.applyPlatformMutation(addPlan, consent(addPlan))
+
+    const report = await manager.scan(['codex', 'shared-skills'])
     const plan = await manager.planOnboarding({
-      platforms: ['codex'],
-      customRoots: [customRoot],
+      platforms: ['codex', 'shared-skills'],
       linkPlatforms: [],
       detectionFingerprint: report.fingerprint,
       settingsRevision: 0,
@@ -151,51 +178,54 @@ describe('SkillsManager', () => {
     const receipt = await manager.applyOnboarding(plan, 0, consent(plan))
     const bootstrap = await manager.bootstrap()
 
-    expect(receipt.platformResults).toEqual([])
+    expect(receipt.endpointResults).toEqual([])
     expect((await lstat(join(homeDir, '.codex', 'skills'))).isDirectory()).toBe(true)
-    expect(bootstrap.customRoots).toMatchObject([{ name: 'shared-skills', path: customRoot }])
-    const removalPlan = await manager.planCustomRootRemoval(bootstrap.customRoots[0]!.id)
-    await manager.applyCustomRootRemoval(removalPlan, { planHash: removalPlan.hash, confirmedAt: new Date().toISOString() })
+    expect(bootstrap.enabledPlatforms).toEqual(['codex', 'shared-skills'])
 
-    expect((await manager.bootstrap()).customRoots).toEqual([])
+    const removalPlan = await manager.planRemovePlatform('shared-skills')
+    await manager.applyPlatformMutation(removalPlan, consent(removalPlan))
+
+    const afterRemove = await manager.bootstrap()
+    expect(afterRemove.platforms.some((entry) => entry.id === 'shared-skills')).toBe(false)
+    expect(afterRemove.enabledPlatforms).toEqual(['codex'])
     expect(await readFile(join(customRoot, 'custom-demo', 'SKILL.md'), 'utf8')).toContain('custom-demo')
     expect(await readFile(join(dataDir, 'skills', 'custom-demo', 'SKILL.md'), 'utf8')).toContain('custom-demo')
   })
 
-  it('只选择自定义文件夹且不设置任何软链时可以完成添加', async () => {
+  it('只选择自定义 Agent 平台且不设置软链时可以完成添加', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'askx-folder-only-home-'))
     const dataDir = join(homeDir, '.askx')
     const customRoot = join(homeDir, 'import-skills')
     await mkdir(join(customRoot, 'folder-demo'), { recursive: true })
     await writeFile(join(customRoot, 'folder-demo', 'SKILL.md'), '---\nname: folder-demo\ndescription: 仅文件夹来源\n---\n')
     const manager = new SkillsManager({ homeDir, dataDir })
-    const report = await manager.scan([], [customRoot])
+    const addPlan = await manager.planUpsertPlatform({ id: 'import-skills', name: 'Import Skills', skillsDir: customRoot })
+    await manager.applyPlatformMutation(addPlan, consent(addPlan))
+
+    const report = await manager.scan(['import-skills'])
     const source = report.groups[0]?.locations.find(location => location.metadata.valid)
     if (!source) throw new Error('测试 Skill 扫描失败。')
     const plan = await manager.planOnboarding({
-      platforms: [],
-      customRoots: [customRoot],
+      platforms: ['import-skills'],
       linkPlatforms: [],
-      linkCustomRoots: [],
       configurationStrategy: 'merge',
       detectionFingerprint: report.fingerprint,
       settingsRevision: 0,
       decisions: [{ kind: 'adopt', sourceLocationId: source.id }],
     })
 
-    expect(plan.platformOperations).toEqual([])
-    expect(plan.customLinkOperations).toEqual([])
+    expect(plan.endpointOperations).toEqual([])
     const receipt = await manager.applyOnboarding(plan, 0, consent(plan))
     const bootstrap = await manager.bootstrap()
 
     expect(receipt.results).toMatchObject([{ skillName: 'folder-demo', status: 'applied' }])
     expect(bootstrap.managedSkills.map(skill => skill.name)).toContain('folder-demo')
-    expect(bootstrap.customRoots.map(root => root.path)).toEqual([customRoot])
-    expect(bootstrap.customLinkBindings).toEqual([])
+    expect(bootstrap.enabledPlatforms).toEqual(['import-skills'])
+    expect(bootstrap.endpointBindings).toEqual([])
     expect(await readFile(join(dataDir, 'skills', 'folder-demo', 'SKILL.md'), 'utf8')).toContain('folder-demo')
   })
 
-  it('已有 Skill 时只从自定义文件夹追加且不设置软链可以完成保存', async () => {
+  it('已有 Skill 时只从新自定义平台追加且不设置软链可以完成保存', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'askx-folder-merge-home-'))
     const dataDir = join(homeDir, '.askx')
     const manager = new SkillsManager({ homeDir, dataDir })
@@ -212,14 +242,15 @@ describe('SkillsManager', () => {
     const customRoot = join(homeDir, 'later-skills')
     await mkdir(join(customRoot, 'later-demo'), { recursive: true })
     await writeFile(join(customRoot, 'later-demo', 'SKILL.md'), '---\nname: later-demo\ndescription: 后续添加\n---\n')
-    const report = await manager.scan([], [customRoot])
+    const addPlan = await manager.planUpsertPlatform({ id: 'later-skills', name: 'Later Skills', skillsDir: customRoot })
+    await manager.applyPlatformMutation(addPlan, consent(addPlan))
+
+    const report = await manager.scan(['later-skills'])
     const source = report.groups.find(group => group.name === 'later-demo')?.locations.find(location => location.metadata.valid)
     if (!source) throw new Error('追加 Skill 扫描失败。')
     const plan = await manager.planOnboarding({
-      platforms: [],
-      customRoots: [customRoot],
+      platforms: ['later-skills'],
       linkPlatforms: [],
-      linkCustomRoots: [],
       configurationStrategy: 'merge',
       detectionFingerprint: report.fingerprint,
       settingsRevision: 0,
@@ -228,63 +259,67 @@ describe('SkillsManager', () => {
     const receipt = await manager.applyOnboarding(plan, 0, consent(plan))
     const bootstrap = await manager.bootstrap()
 
-    expect(receipt.customLinkResults).toEqual([])
+    expect(receipt.endpointResults).toEqual([])
     expect(bootstrap.managedSkills.map(skill => skill.name)).toContain('later-demo')
-    expect(bootstrap.customRoots.map(root => root.path)).toEqual([customRoot])
-    expect(bootstrap.customLinkBindings).toEqual([])
+    expect(bootstrap.enabledPlatforms).toEqual(['codex', 'later-skills'])
+    expect(bootstrap.endpointBindings).toEqual([])
   })
 
-  it('自定义软链历史记录与本次新增合计超过三个时会在计划阶段拒绝', async () => {
-    const homeDir = await mkdtemp(join(tmpdir(), 'askx-custom-link-limit-home-'))
+  it('支持超过 3 个自定义平台并行接入并自动从 v3 manifest 无损迁移到 platforms.json', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'askx-v3-migrate-home-'))
     const dataDir = join(homeDir, '.askx')
-    const manager = new SkillsManager({ homeDir, dataDir })
-    const initialReport = await manager.scan(['codex'])
-    const initialPlan = await manager.planOnboarding({
-      platforms: ['codex'],
-      configurationStrategy: 'merge',
-      linkPlatforms: [],
-      detectionFingerprint: initialReport.fingerprint,
-      settingsRevision: 0,
-      decisions: [],
-    })
-    await manager.applyOnboarding(initialPlan, 0, consent(initialPlan))
-    const manifest = (await manager.manifestStore.read())!
-    await manager.manifestStore.write({
-      ...manifest,
-      customLinkBindings: ['one', 'two', 'three'].map((name) => ({
+    const now = new Date().toISOString()
+    await mkdir(dataDir, { recursive: true })
+    const customPaths = ['one', 'two', 'three', 'four'].map((name) => join(homeDir, `agent-${name}`, 'skills'))
+    for (const customPath of customPaths) await mkdir(customPath, { recursive: true })
+
+    // 构造遗留 v3 manifest，包含 3 个自定义目录绑定与 1 个额外扫描目录。
+    await writeFile(join(dataDir, 'skills-manifest.json'), JSON.stringify({
+      version: 3,
+      revision: 2,
+      initializedAt: now,
+      lastScan: { scannedAt: now, fingerprint: 'v3-legacy', platforms: ['codex'] },
+      skills: [],
+      localSkills: [],
+      customRoots: [{ id: 'four', name: 'Agent Four', path: customPaths[3]! }],
+      platformBindings: [],
+      customLinkBindings: ['one', 'two', 'three'].map((name, index) => ({
         id: name,
-        name,
-        path: join(homeDir, name),
+        name: `Agent ${name}`,
+        path: customPaths[index]!,
         target: join(dataDir, 'skills'),
-        updatedAt: new Date().toISOString(),
+        updatedAt: now,
       })),
-    }, manifest.revision)
-    const report = await manager.scan(['codex'])
+    }, null, 2))
 
-    await expect(manager.planOnboarding({
-      platforms: ['codex'],
-      configurationStrategy: 'merge',
-      linkPlatforms: [],
-      linkCustomRoots: [join(homeDir, 'four')],
-      detectionFingerprint: report.fingerprint,
-      settingsRevision: 0,
-      decisions: [],
-    })).rejects.toThrow('合计不能超过 3 个')
+    const manager = new SkillsManager({ homeDir, dataDir })
+    const bootstrap = await manager.bootstrap()
+
+    expect(bootstrap.userPlatformsRevision).toBe(1)
+    expect(bootstrap.endpointBindings).toHaveLength(3)
+    expect(bootstrap.platforms.filter((entry) => entry.source === 'user').map((entry) => entry.id).sort()).toEqual([
+      'agent-four-four',
+      'agent-one-one',
+      'agent-three-three',
+      'agent-two-two',
+    ])
   })
 
-  it('再次扫描确认的新目录列表会替换历史扫描来源而不是静默截断', async () => {
-    const homeDir = await mkdtemp(join(tmpdir(), 'askx-custom-source-replace-home-'))
+  it('replace 策略会更新 enabledPlatforms 而不保留被移除的历史扫描来源', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'askx-replace-enabled-home-'))
     const dataDir = join(homeDir, '.askx')
     const manager = new SkillsManager({ homeDir, dataDir })
-    const roots = [join(homeDir, 'old-one'), join(homeDir, 'old-two'), join(homeDir, 'new-one')]
+    const roots = [join(homeDir, 'old-one'), join(homeDir, 'new-one')]
     for (const [index, root] of roots.entries()) {
       await mkdir(join(root, `skill-${index}`), { recursive: true })
       await writeFile(join(root, `skill-${index}`, 'SKILL.md'), `---\nname: skill-${index}\ndescription: 测试来源\n---\n`)
+      const addPlan = await manager.planUpsertPlatform({ id: `team-${index}`, name: `Team ${index}`, skillsDir: root })
+      await manager.applyPlatformMutation(addPlan, consent(addPlan))
     }
-    const firstReport = await manager.scan(['codex'], roots.slice(0, 2))
+
+    const firstReport = await manager.scan(['team-0'])
     const firstPlan = await manager.planOnboarding({
-      platforms: ['codex'],
-      customRoots: roots.slice(0, 2),
+      platforms: ['team-0'],
       linkPlatforms: [],
       detectionFingerprint: firstReport.fingerprint,
       settingsRevision: 0,
@@ -292,18 +327,18 @@ describe('SkillsManager', () => {
     })
     await manager.applyOnboarding(firstPlan, 0, consent(firstPlan))
 
-    const secondReport = await manager.scan(['codex'], [roots[2]!])
+    const secondReport = await manager.scan(['team-1'])
     const secondPlan = await manager.planOnboarding({
-      platforms: ['codex'],
-      customRoots: [roots[2]!],
+      platforms: ['team-1'],
       linkPlatforms: [],
+      configurationStrategy: 'replace',
       detectionFingerprint: secondReport.fingerprint,
       settingsRevision: 0,
       decisions: secondReport.groups.map((group) => ({ kind: 'keep' as const, groupId: group.id })),
     })
     await manager.applyOnboarding(secondPlan, 0, consent(secondPlan))
 
-    expect((await manager.bootstrap()).customRoots.map((root) => root.path)).toEqual([roots[2]])
+    expect((await manager.bootstrap()).enabledPlatforms).toEqual(['team-1'])
   })
 
   it('可以幂等停用并恢复单个平台根目录软链且不修改统一源', async () => {
@@ -321,8 +356,8 @@ describe('SkillsManager', () => {
     })
     await manager.applyOnboarding(onboardingPlan, 0, consent(onboardingPlan))
 
-    const suspendPlan = await manager.planPlatformLink('codex', 'suspend')
-    const suspendReceipt = await manager.applyPlatformLink(suspendPlan, { planHash: suspendPlan.hash, confirmedAt: new Date().toISOString() })
+    const suspendPlan = await manager.planEndpointLink('codex', 'suspend')
+    const suspendReceipt = await manager.applyEndpointLink(suspendPlan, consent(suspendPlan))
     const suspendedBootstrap = await manager.bootstrap()
 
     expect(suspendReceipt.status).toBe('applied')
@@ -333,16 +368,16 @@ describe('SkillsManager', () => {
     expect(await readFile(join(dataDir, 'skills', 'demo', 'SKILL.md'), 'utf8')).toContain('canonical body')
     expect(suspendedBootstrap.platformHealth.find((health) => health.platform === 'codex')).toMatchObject({ status: 'suspended', connected: false, issues: [] })
 
-    const repeatedSuspendPlan = await manager.planPlatformLink('codex', 'suspend')
-    const repeatedSuspendReceipt = await manager.applyPlatformLink(repeatedSuspendPlan, { planHash: repeatedSuspendPlan.hash, confirmedAt: new Date().toISOString() })
+    const repeatedSuspendPlan = await manager.planEndpointLink('codex', 'suspend')
+    const repeatedSuspendReceipt = await manager.applyEndpointLink(repeatedSuspendPlan, consent(repeatedSuspendPlan))
     expect(repeatedSuspendPlan.operations).toEqual([])
     expect(repeatedSuspendReceipt.status).toBe('skipped')
 
     await writeFile(join(homeDir, '.codex', 'skills', 'demo', 'SKILL.md'), 'platform directory changed while disconnected')
     expect(await readFile(join(dataDir, 'skills', 'demo', 'SKILL.md'), 'utf8')).toContain('canonical body')
 
-    const resumePlan = await manager.planPlatformLink('codex', 'resume')
-    const resumeReceipt = await manager.applyPlatformLink(resumePlan, { planHash: resumePlan.hash, confirmedAt: new Date().toISOString() })
+    const resumePlan = await manager.planEndpointLink('codex', 'resume')
+    const resumeReceipt = await manager.applyEndpointLink(resumePlan, consent(resumePlan))
     const resumedBootstrap = await manager.bootstrap()
 
     expect(resumeReceipt.status).toBe('applied')
@@ -352,13 +387,13 @@ describe('SkillsManager', () => {
     expect(await readFile(join(resumePlan.originalRootBackup!.backupPath, 'demo', 'SKILL.md'), 'utf8')).toBe('platform directory changed while disconnected')
     expect(resumedBootstrap.platformHealth.find((health) => health.platform === 'codex')).toMatchObject({ status: 'connected', connected: true, issues: [] })
 
-    const repeatedResumePlan = await manager.planPlatformLink('codex', 'resume')
-    const repeatedResumeReceipt = await manager.applyPlatformLink(repeatedResumePlan, { planHash: repeatedResumePlan.hash, confirmedAt: new Date().toISOString() })
+    const repeatedResumePlan = await manager.planEndpointLink('codex', 'resume')
+    const repeatedResumeReceipt = await manager.applyEndpointLink(repeatedResumePlan, consent(repeatedResumePlan))
     expect(repeatedResumePlan.operations).toEqual([])
     expect(repeatedResumeReceipt.status).toBe('skipped')
 
-    const secondSuspendPlan = await manager.planPlatformLink('codex', 'suspend')
-    await manager.applyPlatformLink(secondSuspendPlan, { planHash: secondSuspendPlan.hash, confirmedAt: new Date().toISOString() })
+    const secondSuspendPlan = await manager.planEndpointLink('codex', 'suspend')
+    await manager.applyEndpointLink(secondSuspendPlan, consent(secondSuspendPlan))
     expect(await readFile(join(homeDir, '.codex', 'skills', 'demo', 'SKILL.md'), 'utf8')).toBe('platform directory changed while disconnected')
     expect(await readFile(join(dataDir, 'skills', 'demo', 'SKILL.md'), 'utf8')).toContain('canonical body')
   })
@@ -386,12 +421,12 @@ describe('SkillsManager', () => {
       settingsRevision: 0,
       decisions: connectedReport.groups.map((group) => ({ kind: 'keep' as const, groupId: group.id })),
     })
-    expect(skipPlan.platformOperations).toMatchObject([{ platform: 'codex', action: 'skip' }])
+    expect(skipPlan.endpointOperations).toMatchObject([{ platform: 'codex', action: 'skip' }])
     const skipReceipt = await manager.applyOnboarding(skipPlan, 0, consent(skipPlan))
-    expect(skipReceipt.platformResults).toMatchObject([{ platform: 'codex', status: 'skipped' }])
+    expect(skipReceipt.endpointResults).toMatchObject([{ platform: 'codex', status: 'skipped' }])
 
-    const suspendPlan = await manager.planPlatformLink('codex', 'suspend')
-    await manager.applyPlatformLink(suspendPlan, consent(suspendPlan))
+    const suspendPlan = await manager.planEndpointLink('codex', 'suspend')
+    await manager.applyEndpointLink(suspendPlan, consent(suspendPlan))
     const suspendedReport = await manager.scan(['codex'])
     const resumePlan = await manager.planOnboarding({
       platforms: ['codex'],
@@ -400,13 +435,13 @@ describe('SkillsManager', () => {
       settingsRevision: 0,
       decisions: suspendedReport.groups.map((group) => ({ kind: 'keep' as const, groupId: group.id })),
     })
-    expect(resumePlan.platformOperations).toMatchObject([{ platform: 'codex', action: 'resume' }])
+    expect(resumePlan.endpointOperations).toMatchObject([{ platform: 'codex', action: 'resume' }])
     const resumeReceipt = await manager.applyOnboarding(resumePlan, 0, consent(resumePlan))
 
-    expect(resumeReceipt.platformResults).toMatchObject([{ platform: 'codex', status: 'applied' }])
+    expect(resumeReceipt.endpointResults).toMatchObject([{ platform: 'codex', status: 'applied' }])
     expect((await lstat(join(homeDir, '.codex', 'skills'))).isSymbolicLink()).toBe(true)
     await expect(access(suspendPlan.suspendedPath)).rejects.toThrow()
-    expect((await manager.bootstrap()).platformBindings[0]).not.toHaveProperty('suspendedAt')
+    expect((await manager.bootstrap()).endpointBindings[0]).not.toHaveProperty('suspendedAt')
 
     const replaceReport = await manager.scan(['codex'])
     const replacePlan = await manager.planOnboarding({
@@ -417,10 +452,42 @@ describe('SkillsManager', () => {
       settingsRevision: 0,
       decisions: replaceReport.groups.map((group) => ({ kind: 'keep' as const, groupId: group.id })),
     })
-    expect(replacePlan.platformOperations).toMatchObject([{ platform: 'codex', action: 'suspend' }])
+    expect(replacePlan.endpointOperations).toMatchObject([{ platform: 'codex', action: 'suspend' }])
     await manager.applyOnboarding(replacePlan, 0, consent(replacePlan))
-    expect((await manager.bootstrap()).platformBindings[0]).toHaveProperty('suspendedAt')
+    expect((await manager.bootstrap()).endpointBindings[0]).toHaveProperty('suspendedAt')
   }, 30_000)
+
+  it('批次回滚或写入失败时会逆序补偿先前已执行的 suspend/resume 接入端操作', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'askx-batch-compensate-home-'))
+    const dataDir = join(homeDir, '.askx')
+    await createSkill(homeDir, 'codex', 'demo', 'canonical body')
+    const manager = new SkillsManager({ homeDir, dataDir })
+    const initialReport = await manager.scan(['codex'])
+    const initialPlan = await manager.planOnboarding({
+      platforms: ['codex'],
+      detectionFingerprint: initialReport.fingerprint,
+      settingsRevision: 0,
+      decisions: [{ kind: 'adopt', sourceLocationId: initialReport.groups[0]!.locations[0]!.id }],
+    })
+    await manager.applyOnboarding(initialPlan, 0, consent(initialPlan))
+
+    const replaceReport = await manager.scan(['codex'])
+    const replacePlan = await manager.planOnboarding({
+      platforms: ['codex'],
+      linkPlatforms: [],
+      configurationStrategy: 'replace',
+      detectionFingerprint: replaceReport.fingerprint,
+      settingsRevision: 0,
+      decisions: replaceReport.groups.map((group) => ({ kind: 'keep' as const, groupId: group.id })),
+    })
+    vi.spyOn(manager.manifestStore, 'write').mockRejectedValueOnce(new Error('模拟批次提交失败'))
+
+    await expect(manager.applyOnboarding(replacePlan, 0, consent(replacePlan))).rejects.toThrow('模拟批次提交失败')
+
+    // codex 应该被补偿回已连接软链状态。
+    expect((await lstat(join(homeDir, '.codex', 'skills'))).isSymbolicLink()).toBe(true)
+    expect((await manager.bootstrap()).platformHealth.find((health) => health.platform === 'codex')).toMatchObject({ status: 'connected', connected: true })
+  })
 
   it('恢复平台软链时不会覆盖被外部占用的原目录备份位置', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'askx-resume-conflict-home-'))
@@ -436,13 +503,13 @@ describe('SkillsManager', () => {
       decisions: [{ kind: 'adopt', sourceLocationId: source.id }],
     })
     await manager.applyOnboarding(onboardingPlan, 0, consent(onboardingPlan))
-    const suspendPlan = await manager.planPlatformLink('codex', 'suspend')
-    await manager.applyPlatformLink(suspendPlan, { planHash: suspendPlan.hash, confirmedAt: new Date().toISOString() })
+    const suspendPlan = await manager.planEndpointLink('codex', 'suspend')
+    await manager.applyEndpointLink(suspendPlan, consent(suspendPlan))
     const backupPath = suspendPlan.originalRootBackup!.backupPath
     await mkdir(backupPath, { recursive: true })
     await writeFile(join(backupPath, 'foreign.txt'), 'foreign backup occupant')
 
-    await expect(manager.planPlatformLink('codex', 'resume')).rejects.toThrow('备份位置')
+    await expect(manager.planEndpointLink('codex', 'resume')).rejects.toThrow('备份位置')
     expect(await readFile(join(backupPath, 'foreign.txt'), 'utf8')).toBe('foreign backup occupant')
     expect(await readFile(join(homeDir, '.codex', 'skills', 'demo', 'SKILL.md'), 'utf8')).toContain('canonical body')
     expect((await lstat(suspendPlan.suspendedPath)).isSymbolicLink()).toBe(true)
@@ -457,15 +524,15 @@ describe('SkillsManager', () => {
     const onboardingPlan = await manager.planOnboarding({ platforms: ['codex'], detectionFingerprint: report.fingerprint, settingsRevision: 0, decisions: [] })
     await manager.applyOnboarding(onboardingPlan, 0, consent(onboardingPlan))
 
-    const suspendPlan = await manager.planPlatformLink('codex', 'suspend')
+    const suspendPlan = await manager.planEndpointLink('codex', 'suspend')
     expect(suspendPlan.originalRootBackup).toBeUndefined()
     expect(suspendPlan.operations).toHaveLength(1)
-    await manager.applyPlatformLink(suspendPlan, { planHash: suspendPlan.hash, confirmedAt: new Date().toISOString() })
+    await manager.applyEndpointLink(suspendPlan, consent(suspendPlan))
     await expect(access(join(homeDir, '.codex', 'skills'))).rejects.toThrow()
 
-    const resumePlan = await manager.planPlatformLink('codex', 'resume')
+    const resumePlan = await manager.planEndpointLink('codex', 'resume')
     expect(resumePlan.operations).toHaveLength(1)
-    await manager.applyPlatformLink(resumePlan, { planHash: resumePlan.hash, confirmedAt: new Date().toISOString() })
+    await manager.applyEndpointLink(resumePlan, consent(resumePlan))
     expect((await lstat(join(homeDir, '.codex', 'skills'))).isSymbolicLink()).toBe(true)
   })
 
@@ -485,18 +552,18 @@ describe('SkillsManager', () => {
     await manager.applyOnboarding(onboardingPlan, 0, consent(onboardingPlan))
 
     const manifestPath = join(dataDir, 'skills-manifest.json')
-    const legacyManifest = JSON.parse(await readFile(manifestPath, 'utf8')) as { platformBindings: Array<Record<string, unknown>> }
-    delete legacyManifest.platformBindings[0]!.originalRootBackup
+    const legacyManifest = JSON.parse(await readFile(manifestPath, 'utf8')) as { endpointBindings: Array<Record<string, unknown>> }
+    delete legacyManifest.endpointBindings[0]!.originalRootBackup
     await writeFile(manifestPath, `${JSON.stringify(legacyManifest, null, 2)}\n`)
 
     const recoveredBootstrap = await manager.bootstrap()
-    expect(recoveredBootstrap.platformBindings[0]?.originalRootBackup).toBeDefined()
-    const suspendPlan = await manager.planPlatformLink('codex', 'suspend')
+    expect(recoveredBootstrap.endpointBindings[0]?.originalRootBackup).toBeDefined()
+    const suspendPlan = await manager.planEndpointLink('codex', 'suspend')
     expect(suspendPlan.operations).toHaveLength(2)
-    await manager.applyPlatformLink(suspendPlan, { planHash: suspendPlan.hash, confirmedAt: new Date().toISOString() })
+    await manager.applyEndpointLink(suspendPlan, consent(suspendPlan))
 
-    const persistedManifest = JSON.parse(await readFile(manifestPath, 'utf8')) as { platformBindings: Array<Record<string, unknown>> }
-    expect(persistedManifest.platformBindings[0]?.originalRootBackup).toEqual(suspendPlan.originalRootBackup)
+    const persistedManifest = JSON.parse(await readFile(manifestPath, 'utf8')) as { endpointBindings: Array<Record<string, unknown>> }
+    expect(persistedManifest.endpointBindings[0]?.originalRootBackup).toEqual(suspendPlan.originalRootBackup)
     expect((await lstat(join(homeDir, '.codex', 'skills'))).isDirectory()).toBe(true)
   })
 
@@ -514,10 +581,10 @@ describe('SkillsManager', () => {
       decisions: [{ kind: 'adopt', sourceLocationId: source.id }],
     })
     await manager.applyOnboarding(onboardingPlan, 0, consent(onboardingPlan))
-    const suspendPlan = await manager.planPlatformLink('codex', 'suspend')
+    const suspendPlan = await manager.planEndpointLink('codex', 'suspend')
     vi.spyOn(manager.manifestStore, 'write').mockRejectedValueOnce(new Error('模拟 manifest 写入失败'))
 
-    await expect(manager.applyPlatformLink(suspendPlan, { planHash: suspendPlan.hash, confirmedAt: new Date().toISOString() })).rejects.toThrow('模拟 manifest 写入失败')
+    await expect(manager.applyEndpointLink(suspendPlan, consent(suspendPlan))).rejects.toThrow('模拟 manifest 写入失败')
 
     expect((await lstat(join(homeDir, '.codex', 'skills'))).isSymbolicLink()).toBe(true)
     await expect(access(suspendPlan.suspendedPath)).rejects.toThrow()
@@ -564,7 +631,7 @@ describe('SkillsManager', () => {
     })
 
     expect(plan.platforms).toEqual(['claude'])
-    expect(plan.platformOperations.map((operation) => operation.platform)).toEqual(['claude', 'cursor'])
+    expect(plan.endpointOperations.map((operation) => operation.platform)).toEqual(['claude', 'cursor'])
 
     await manager.applyOnboarding(plan, 0, consent(plan))
 
@@ -572,20 +639,21 @@ describe('SkillsManager', () => {
     expect(await readFile(join(homeDir, '.cursor', 'skills', 'source-only', 'SKILL.md'), 'utf8')).toContain('source body')
   })
 
-  it('自定义来源可默认转为软链使用目录且不会再次作为扫描来源保存', async () => {
+  it('自定义 Agent 平台支持接入统一源软链，并可执行暂停、恢复与永久删除', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'askx-custom-link-root-home-'))
     const dataDir = join(homeDir, '.askx')
     const customRoot = join(homeDir, 'shared-skills')
     await mkdir(join(customRoot, 'custom-demo'), { recursive: true })
     await writeFile(join(customRoot, 'custom-demo', 'SKILL.md'), '---\nname: custom-demo\ndescription: 自定义来源\n---\n\ncustom body\n')
     const manager = new SkillsManager({ homeDir, dataDir })
-    const report = await manager.scan(['codex'], [customRoot])
+    const addPlan = await manager.planUpsertPlatform({ id: 'shared-skills', name: 'Shared Skills', skillsDir: customRoot })
+    await manager.applyPlatformMutation(addPlan, consent(addPlan))
+
+    const report = await manager.scan(['codex', 'shared-skills'])
     const source = report.groups[0]!.locations[0]!
     const plan = await manager.planOnboarding({
-      platforms: ['codex'],
-      customRoots: [customRoot],
-      linkPlatforms: [],
-      linkCustomRoots: [customRoot],
+      platforms: ['codex', 'shared-skills'],
+      linkPlatforms: ['shared-skills'],
       detectionFingerprint: report.fingerprint,
       settingsRevision: 0,
       decisions: [{ kind: 'adopt', sourceLocationId: source.id }],
@@ -594,40 +662,38 @@ describe('SkillsManager', () => {
     const receipt = await manager.applyOnboarding(plan, 0, consent(plan))
     const bootstrap = await manager.bootstrap()
 
-    expect(receipt.customLinkResults).toMatchObject([{ name: 'shared-skills', path: customRoot, status: 'applied' }])
+    expect(receipt.endpointResults).toMatchObject([{ platform: 'shared-skills', name: 'Shared Skills', path: customRoot, status: 'applied' }])
     expect((await lstat(customRoot)).isSymbolicLink()).toBe(true)
     expect(await readFile(join(customRoot, 'custom-demo', 'SKILL.md'), 'utf8')).toContain('custom body')
-    expect(bootstrap.customRoots).toEqual([])
-    expect(bootstrap.customLinkBindings).toMatchObject([{ name: 'shared-skills', path: customRoot, target: join(dataDir, 'skills') }])
+    expect(bootstrap.endpointBindings).toMatchObject([{ platform: 'shared-skills', source: 'user', name: 'Shared Skills', path: customRoot, target: join(dataDir, 'skills') }])
 
-    const bindingId = bootstrap.customLinkBindings[0]!.id
-    const suspendPlan = await manager.planCustomLink(bindingId, 'suspend')
-    await manager.applyCustomLink(suspendPlan, consent(suspendPlan))
+    const suspendPlan = await manager.planEndpointLink('shared-skills', 'suspend')
+    await manager.applyEndpointLink(suspendPlan, consent(suspendPlan))
 
     expect((await lstat(customRoot)).isDirectory()).toBe(true)
     expect(await readFile(join(customRoot, 'custom-demo', 'SKILL.md'), 'utf8')).toContain('custom body')
-    expect((await manager.bootstrap()).customLinkBindings[0]).toMatchObject({ id: bindingId, suspendedAt: expect.any(String) })
+    expect((await manager.bootstrap()).endpointBindings[0]).toMatchObject({ platform: 'shared-skills', suspendedAt: expect.any(String) })
 
-    const resumePlan = await manager.planCustomLink(bindingId, 'resume')
-    await manager.applyCustomLink(resumePlan, consent(resumePlan))
+    const resumePlan = await manager.planEndpointLink('shared-skills', 'resume')
+    await manager.applyEndpointLink(resumePlan, consent(resumePlan))
 
     expect((await lstat(customRoot)).isSymbolicLink()).toBe(true)
-    expect((await manager.bootstrap()).customLinkBindings[0]?.suspendedAt).toBeUndefined()
+    expect((await manager.bootstrap()).endpointBindings[0]?.suspendedAt).toBeUndefined()
 
-    const failedDeletePlan = await manager.planCustomLink(bindingId, 'delete')
+    const failedDeletePlan = await manager.planEndpointLink('shared-skills', 'delete')
     vi.spyOn(manager.manifestStore, 'write').mockRejectedValueOnce(new Error('模拟自定义软链删除 manifest 写入失败'))
-    await expect(manager.applyCustomLink(failedDeletePlan, consent(failedDeletePlan))).rejects.toThrow('模拟自定义软链删除 manifest 写入失败')
+    await expect(manager.applyEndpointLink(failedDeletePlan, consent(failedDeletePlan))).rejects.toThrow('模拟自定义软链删除 manifest 写入失败')
 
     expect((await lstat(customRoot)).isSymbolicLink()).toBe(true)
-    expect((await manager.bootstrap()).customLinkBindings).toHaveLength(1)
+    expect((await manager.bootstrap()).endpointBindings).toHaveLength(1)
 
-    const deletePlan = await manager.planCustomLink(bindingId, 'delete')
-    await manager.applyCustomLink(deletePlan, consent(deletePlan))
+    const deletePlan = await manager.planEndpointLink('shared-skills', 'delete')
+    await manager.applyEndpointLink(deletePlan, consent(deletePlan))
 
     expect((await lstat(customRoot)).isDirectory()).toBe(true)
     expect(await readFile(join(customRoot, 'custom-demo', 'SKILL.md'), 'utf8')).toContain('custom body')
     expect(await readFile(join(dataDir, 'skills', 'custom-demo', 'SKILL.md'), 'utf8')).toContain('custom body')
-    expect((await manager.bootstrap()).customLinkBindings).toEqual([])
+    expect((await manager.bootstrap()).endpointBindings).toEqual([])
   })
 
   it('独立软链计划不扫描 Skill 并保留上一次扫描记录', async () => {
@@ -646,12 +712,13 @@ describe('SkillsManager', () => {
     const lastScanBefore = (await manager.manifestStore.read())!.lastScan
     const customRoot = join(homeDir, 'shared-skills')
     await mkdir(customRoot, { recursive: true })
+    const addPlan = await manager.planUpsertPlatform({ id: 'shared-skills', name: 'Shared Skills', skillsDir: customRoot })
+    await manager.applyPlatformMutation(addPlan, consent(addPlan))
 
     const emptyReport = await manager.scan([])
     const linkPlan = await manager.planOnboarding({
       platforms: [],
-      linkPlatforms: [],
-      linkCustomRoots: [customRoot],
+      linkPlatforms: ['shared-skills'],
       detectionFingerprint: emptyReport.fingerprint,
       settingsRevision: 0,
       decisions: [],
@@ -661,7 +728,7 @@ describe('SkillsManager', () => {
 
     expect(linkPlan.platforms).toEqual([])
     expect(linkPlan.units).toEqual([])
-    expect(linkPlan.customLinkOperations).toHaveLength(1)
+    expect(linkPlan.endpointOperations).toHaveLength(1)
 
     await manager.applyOnboarding(linkPlan, 0, consent(linkPlan))
 
@@ -669,20 +736,21 @@ describe('SkillsManager', () => {
     expect((await lstat(customRoot)).isSymbolicLink()).toBe(true)
   })
 
-  it('自定义软链目录保存失败时会恢复接入前的完整目录', async () => {
+  it('自定义平台软链目录保存失败时会恢复接入前的完整目录', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'askx-custom-link-rollback-home-'))
     const dataDir = join(homeDir, '.askx')
     const customRoot = join(homeDir, 'shared-skills')
     await mkdir(join(customRoot, 'custom-demo'), { recursive: true })
     await writeFile(join(customRoot, 'custom-demo', 'SKILL.md'), '---\nname: custom-demo\ndescription: 回滚来源\n---\n\noriginal body\n')
     const manager = new SkillsManager({ homeDir, dataDir })
-    const report = await manager.scan(['codex'], [customRoot])
+    const addPlan = await manager.planUpsertPlatform({ id: 'shared-skills', name: 'Shared Skills', skillsDir: customRoot })
+    await manager.applyPlatformMutation(addPlan, consent(addPlan))
+
+    const report = await manager.scan(['codex', 'shared-skills'])
     const source = report.groups[0]!.locations[0]!
     const plan = await manager.planOnboarding({
-      platforms: ['codex'],
-      customRoots: [customRoot],
-      linkPlatforms: [],
-      linkCustomRoots: [customRoot],
+      platforms: ['codex', 'shared-skills'],
+      linkPlatforms: ['shared-skills'],
       detectionFingerprint: report.fingerprint,
       settingsRevision: 0,
       decisions: [{ kind: 'adopt', sourceLocationId: source.id }],
@@ -696,18 +764,21 @@ describe('SkillsManager', () => {
     await expect(access(join(dataDir, 'skills'))).rejects.toThrow()
   })
 
-  it('可以从额外目录接管 Skill，但不会归档原目录', async () => {
+  it('可以从单 Skill 自定义平台接管 Skill，但不会归档原目录', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'askx-custom-home-'))
     const dataDir = join(homeDir, '.askx')
     const customSkill = join(homeDir, 'imports', 'custom-demo')
     await mkdir(customSkill, { recursive: true })
     await writeFile(join(customSkill, 'SKILL.md'), '---\nname: custom-demo\ndescription: 自选来源\n---\n\ncustom body\n')
     const manager = new SkillsManager({ homeDir, dataDir })
-    const report = await manager.scan(['codex'], [customSkill])
+    const addPlan = await manager.planUpsertPlatform({ id: 'single-import', name: 'Single Import', skillsDir: customSkill })
+    await manager.applyPlatformMutation(addPlan, consent(addPlan))
+
+    const report = await manager.scan(['codex', 'single-import'])
     const source = report.groups[0]!.locations[0]!
     const plan = await manager.planOnboarding({
-      platforms: ['codex'],
-      customRoots: [customSkill],
+      platforms: ['codex', 'single-import'],
+      linkPlatforms: ['codex'],
       detectionFingerprint: report.fingerprint,
       settingsRevision: 0,
       decisions: [{ kind: 'adopt', sourceLocationId: source.id }],
@@ -720,22 +791,23 @@ describe('SkillsManager', () => {
     expect(await readFile(join(dataDir, 'skills', 'custom-demo', 'SKILL.md'), 'utf8')).toContain('custom body')
   })
 
-  it('拒绝将额外扫描目录直接移入备份区', async () => {
+  it('拒绝将单 Skill 根目录直接移入备份区', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'askx-custom-archive-home-'))
     const dataDir = join(homeDir, '.askx')
     const customSkill = join(homeDir, 'external-skill')
     await mkdir(customSkill, { recursive: true })
     await writeFile(join(customSkill, 'SKILL.md'), '---\nname: external-skill\n---\n')
     const manager = new SkillsManager({ homeDir, dataDir })
-    const report = await manager.scan(['codex'], [customSkill])
+    const addPlan = await manager.planUpsertPlatform({ id: 'single-ext', name: 'Single External', skillsDir: customSkill })
+    await manager.applyPlatformMutation(addPlan, consent(addPlan))
+    const report = await manager.scan(['codex', 'single-ext'])
 
     await expect(manager.planOnboarding({
-      platforms: ['codex'],
-      customRoots: [customSkill],
+      platforms: ['codex', 'single-ext'],
       detectionFingerprint: report.fingerprint,
       settingsRevision: 0,
       decisions: [{ kind: 'archive', locationIds: [report.locations[0]!.id] }],
-    })).rejects.toThrow('不能归档')
+    })).rejects.toThrow('不能按子目录归档')
   })
 
   it('计划生成后内容变化会拒绝应用', async () => {
@@ -796,7 +868,7 @@ describe('SkillsManager', () => {
     const receipt = await manager.applyOnboarding(plan, 0, consent(plan))
     const firstBootstrap = await manager.bootstrap()
 
-    expect(receipt.platformResults).toMatchObject([
+    expect(receipt.endpointResults).toMatchObject([
       { platform: 'codex', status: 'applied' },
       { platform: 'claude', status: 'failed' },
     ])
@@ -819,10 +891,10 @@ describe('SkillsManager', () => {
     const retryReceipt = await manager.applyOnboarding(retryPlan, 0, consent(retryPlan))
     const retryBootstrap = await manager.bootstrap()
 
-    expect(retryReceipt.platformResults).toMatchObject([{ platform: 'claude', status: 'applied' }])
+    expect(retryReceipt.endpointResults).toMatchObject([{ platform: 'claude', status: 'applied' }])
     expect((await lstat(join(homeDir, '.claude', 'skills'))).isSymbolicLink()).toBe(true)
     expect(retryBootstrap.platformHealth.find((health) => health.platform === 'claude')).toMatchObject({ status: 'connected', connected: true })
-    expect(retryBootstrap.platformBindings.map((binding) => binding.platform).sort()).toEqual(['claude', 'codex'])
+    expect(retryBootstrap.endpointBindings.map((binding) => binding.platform).sort()).toEqual(['claude', 'codex'])
   })
 
   it('单独导入平台时会将其版本与现有统一源一起交给用户决策', async () => {
@@ -888,8 +960,8 @@ describe('SkillsManager', () => {
     })
     const receipt = await manager.applyOnboarding(plan, 0, consent(plan))
 
-    expect(plan.platformOperations).toEqual([])
-    expect(receipt.platformResults).toEqual([])
+    expect(plan.endpointOperations).toEqual([])
+    expect(receipt.endpointResults).toEqual([])
     expect((await lstat(join(homeDir, '.claude', 'skills'))).isDirectory()).toBe(true)
     expect((await lstat(join(homeDir, '.claude', 'skills'))).isSymbolicLink()).toBe(false)
     expect(await readFile(join(homeDir, '.claude', 'skills', 'beta', 'SKILL.md'), 'utf8')).toContain('claude only version')
@@ -910,8 +982,8 @@ describe('SkillsManager', () => {
       decisions: [{ kind: 'adopt', sourceLocationId: initialReport.groups[0]!.locations[0]!.id }],
     })
     await manager.applyOnboarding(initialPlan, 0, consent(initialPlan))
-    const suspendPlan = await manager.planPlatformLink('codex', 'suspend')
-    await manager.applyPlatformLink(suspendPlan, { planHash: suspendPlan.hash, confirmedAt: new Date().toISOString() })
+    const suspendPlan = await manager.planEndpointLink('codex', 'suspend')
+    await manager.applyEndpointLink(suspendPlan, consent(suspendPlan))
     await createSkill(homeDir, 'codex', 'beta', 'beta from suspended platform')
 
     const report = await manager.scan(['codex'])
@@ -935,6 +1007,28 @@ describe('SkillsManager', () => {
     expect(await readFile(join(homeDir, '.codex', 'skills', 'beta', 'SKILL.md'), 'utf8')).toContain('beta from suspended platform')
     expect(await readFile(join(dataDir, 'skills', 'beta', 'SKILL.md'), 'utf8')).toContain('beta from suspended platform')
     expect(bootstrap.platformHealth.find((health) => health.platform === 'codex')).toMatchObject({ status: 'suspended', connected: false })
+  })
+
+  it('并发写事务通过 skills.tx.lock 串行排队而不会出现交错损坏', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'askx-tx-lock-home-'))
+    const dataDir = join(homeDir, '.askx')
+    const manager = new SkillsManager({ homeDir, dataDir })
+    const customOne = join(homeDir, 'custom-one')
+    const customTwo = join(homeDir, 'custom-two')
+    await mkdir(customOne, { recursive: true })
+    await mkdir(customTwo, { recursive: true })
+
+    const planOne = await manager.planUpsertPlatform({ id: 'one', name: 'One', skillsDir: customOne })
+    await manager.applyPlatformMutation(planOne, consent(planOne))
+    const planTwo = await manager.planUpsertPlatform({ id: 'two', name: 'Two', skillsDir: customTwo })
+    const stalePlan = await manager.planUpsertPlatform({ id: 'three', name: 'Three', skillsDir: join(homeDir, 'custom-three') })
+
+    const [firstResult, secondResult] = await Promise.allSettled([
+      manager.applyPlatformMutation(planTwo, consent(planTwo)),
+      manager.applyPlatformMutation(stalePlan, consent(stalePlan)),
+    ])
+
+    expect([firstResult.status, secondResult.status].sort()).toEqual(['fulfilled', 'rejected'])
   })
 
   it('计划要求每个扫描分组恰好提交一项决策', async () => {

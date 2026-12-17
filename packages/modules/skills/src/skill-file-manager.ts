@@ -143,7 +143,7 @@ async function readManagedVersion(skillPath: string): Promise<string | undefined
 }
 
 /** 枚举目录树但绝不跟随其中的软链接。 */
-async function readSkillTree(root: string): Promise<{ tree: ManagedSkillTreeNode[], fileCount: number }> {
+async function readSkillTree(root: string, readOnlySystemSkill: boolean): Promise<{ tree: ManagedSkillTreeNode[], fileCount: number }> {
   let nodeCount = 0
   let fileCount = 0
   /** 递归读取一个真实目录。 */
@@ -174,7 +174,7 @@ async function readSkillTree(root: string): Promise<{ tree: ManagedSkillTreeNode
         kind: 'file',
         size: fileStat.size,
         previewable: isPreviewableTextFile(entry.name, fileStat.size),
-        editable: isEditableTextFile(entry.name, fileStat.size),
+        editable: !readOnlySystemSkill && isEditableTextFile(entry.name, fileStat.size),
       })
     }
     return nodes
@@ -188,7 +188,7 @@ export async function inspectManagedSkillDetail(context: SkillFileManagerContext
   const [metadata, managedVersion, structure] = await Promise.all([
     readSkillMetadata(record.canonicalPath),
     readManagedVersion(record.canonicalPath),
-    readSkillTree(record.canonicalPath),
+    readSkillTree(record.canonicalPath, record.kind === 'system'),
   ])
   return {
     ...record,
@@ -211,7 +211,7 @@ export async function readManagedSkillFile(context: SkillFileManagerContext, ski
     contentHash: hashContent(bytes),
     size: bytes.byteLength,
     language: resolveFileLanguage(path),
-    editable: isEditableTextFile(basename(file.absolutePath), bytes.byteLength),
+    editable: record.kind !== 'system' && isEditableTextFile(basename(file.absolutePath), bytes.byteLength),
   }
 }
 
@@ -219,6 +219,7 @@ export async function readManagedSkillFile(context: SkillFileManagerContext, ski
 export async function createSkillFileUpdatePlan(context: SkillFileManagerContext, skillId: string, path: string, nextContent: string, previousContentHash: string): Promise<SkillFileUpdatePlan> {
   if (Buffer.byteLength(nextContent, 'utf8') > MAX_EDITABLE_FILE_BYTES) throw new Error('更新后的文件超过 512 KB 限制。')
   const { manifest, record } = await resolveManagedSkill(context, skillId)
+  if (record.kind === 'system') throw new Error('系统 Skill 受保护，不能在线编辑。')
   const currentSkillHash = await hashSkillDirectory(record.canonicalPath)
   if (currentSkillHash !== record.contentHash) throw new Error('Skill 内容已经变化，请刷新后再编辑。')
   const currentFile = await readManagedSkillFile(context, skillId, path)
@@ -247,6 +248,7 @@ export async function applySkillFileUpdatePlan(context: SkillFileManagerContext,
   const { hash: _hash, ...unsigned } = plan
   if (stableHash(unsigned) !== plan.hash || consent.planHash !== plan.hash) throw new Error('Skill 文件更新计划或用户授权已经失效。')
   const { manifest, record, scope } = await resolveManagedSkill(context, plan.skillId)
+  if (record.kind === 'system') throw new Error('系统 Skill 受保护，不能在线编辑。')
   if (manifest.revision !== plan.manifestRevision || record.name !== plan.skillName || record.contentHash !== plan.skillContentHash) throw new Error('Skills manifest 已经变化，请重新打开文件。')
   if (await hashSkillDirectory(record.canonicalPath) !== plan.skillContentHash) throw new Error('Skill 内容已经变化，请重新打开文件。')
   const currentFile = await readManagedSkillFile(context, plan.skillId, plan.path)

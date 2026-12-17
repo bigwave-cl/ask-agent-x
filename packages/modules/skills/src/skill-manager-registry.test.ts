@@ -78,13 +78,14 @@ describe('Skill Manager Registry', () => {
     await cp(join(store.dataDir, 'skills', 'askx-skill-manager'), backup, { recursive: true })
     const manifestStore = new SkillsManifestStore(store.dataDir)
     await manifestStore.write({
-      version: 3,
+      version: 4,
       revision: 0,
       initializedAt: new Date().toISOString(),
+      enabledPlatforms: ['claude'],
       lastScan: { scannedAt: new Date().toISOString(), fingerprint: 'fixture', platforms: ['claude'] },
       skills: [systemSkill],
       localSkills: [],
-      platformBindings: [],
+      endpointBindings: [],
     }, 0)
     await rm(join(store.dataDir, 'skills', 'askx-skill-manager'), { recursive: true, force: true })
     const plan = await createSystemSkillRepairPlan(manifestStore)
@@ -114,13 +115,14 @@ describe('Skill Manager Registry', () => {
     await writeFile(skillDocument, `${await readFile(skillDocument, 'utf8')}\n规则漂移\n`)
     const manifestStore = new SkillsManifestStore(store.dataDir)
     await manifestStore.write({
-      version: 3,
+      version: 4,
       revision: 0,
       initializedAt: new Date().toISOString(),
+      enabledPlatforms: ['claude'],
       lastScan: { scannedAt: new Date().toISOString(), fingerprint: 'fixture', platforms: ['claude'] },
       skills: [systemSkill],
       localSkills: [],
-      platformBindings: [],
+      endpointBindings: [],
     }, 0)
 
     const plan = await createSystemSkillRepairPlan(manifestStore)
@@ -138,13 +140,14 @@ describe('Skill Manager Registry', () => {
     await writeFile(skillDocument, `${await readFile(skillDocument, 'utf8')}\n规则漂移\n`)
     const manifestStore = new SkillsManifestStore(store.dataDir)
     await manifestStore.write({
-      version: 3,
+      version: 4,
       revision: 0,
       initializedAt: new Date().toISOString(),
+      enabledPlatforms: [],
       lastScan: { scannedAt: new Date().toISOString(), fingerprint: 'fixture', platforms: [] },
       skills: [systemSkill],
       localSkills: [],
-      platformBindings: [],
+      endpointBindings: [],
     }, 0)
     const plan = await createSystemSkillRepairPlan(manifestStore)
     const current = await store.read()

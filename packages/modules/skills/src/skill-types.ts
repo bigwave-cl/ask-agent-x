@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { platformIdSchema } from '@askx/core/platform-id'
+import type { PlatformLayout, PlatformRole, PlatformSource } from '@askx/platform-adapters'
 
 /** Skill Manager 托管身份。 */
 export const skillManagerOwnerSchema = z.enum(['askx-skill-manager', 'bobo-skill-manager'])
@@ -6,13 +8,10 @@ export const skillManagerOwnerSchema = z.enum(['askx-skill-manager', 'bobo-skill
 /** Skill Manager 托管身份。 */
 export type SkillManagerOwner = z.infer<typeof skillManagerOwnerSchema>
 
-/** AskX 允许保存的自定义 Skill 文件夹数量上限。 */
-export const MAX_CUSTOM_SKILL_DIRECTORIES = 3
+/** 开放的 Agent 平台标识校验规则。 */
+export const skillPlatformIdSchema = platformIdSchema
 
-/** 当前由 Skills 管理模块支持的平台。 */
-export const skillPlatformIdSchema = z.enum(['codex', 'claude', 'cursor'])
-
-/** 当前由 Skills 管理模块支持的平台。 */
+/** 当前由 Skills 管理模块支持的平台标识（支持内置与用户自定义）。 */
 export type SkillPlatformId = z.infer<typeof skillPlatformIdSchema>
 
 /** Skills 批量计划的执行模式。 */
@@ -20,40 +19,6 @@ export const skillsBatchModeSchema = z.enum(['connect', 'sync'])
 
 /** Skills 批量计划的执行模式。 */
 export type SkillsBatchMode = z.infer<typeof skillsBatchModeSchema>
-
-/** 用户额外选择的本地扫描目录。 */
-export interface SkillCustomScanRoot {
-  /** 基于绝对路径生成的稳定标识。 */
-  id: string
-  /** 用于界面展示的目录名称。 */
-  name: string
-  /** 本机绝对路径。 */
-  path: string
-}
-
-/** 用户额外选择的本地扫描目录 schema。 */
-export const skillCustomScanRootSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  path: z.string().min(1),
-})
-
-/** 用户额外选择的软链使用目录。 */
-export interface SkillCustomLinkRoot {
-  /** 基于绝对路径生成的稳定标识。 */
-  id: string
-  /** 用于界面展示的目录名称。 */
-  name: string
-  /** 最终会被替换为统一源软链的绝对路径。 */
-  path: string
-}
-
-/** 用户额外选择的软链使用目录 schema。 */
-export const skillCustomLinkRootSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  path: z.string().min(1),
-})
 
 /** 扫描到的 Skill 位置类型。 */
 export const skillLocationKindSchema = z.enum(['directory', 'symlink'])
@@ -76,14 +41,14 @@ export interface SkillMetadata {
 export interface SkillLocation {
   /** 当前扫描中的稳定位置标识。 */
   id: string
-  /** 副本所在来源，askx 表示内部统一源，custom 表示用户选择的额外目录。 */
-  platform: SkillPlatformId | 'askx' | 'custom'
-  /** 额外扫描目录标识，仅 custom 来源存在。 */
-  customRootId?: string
+  /** 副本所在来源，askx 表示内部统一源，其余为已注册平台 ID。 */
+  platform: SkillPlatformId | 'askx'
   /** 目录名称。 */
   name: string
   /** 副本绝对路径。 */
   path: string
+  /** 是否为单 Skill 根目录本身（不可按子目录归档）。 */
+  isRootSkill?: boolean
   /** 根据来源目录结构推导的默认导入范围。 */
   importScope?: 'shared' | 'local'
   /** 目录或软链。 */
@@ -118,7 +83,7 @@ export interface SkillGroup {
   id: string
   /** Skill 目录名称。 */
   name: string
-  /** 所有平台或额外目录中的来源副本。 */
+  /** 所有已注册平台与统一源中的来源副本。 */
   locations: SkillLocation[]
   /** 去重后的内容指纹。 */
   hashes: string[]
@@ -132,8 +97,22 @@ export interface SkillGroup {
 export interface SkillPlatformStatus {
   /** 平台标识。 */
   id: SkillPlatformId
+  /** 平台定位角色。 */
+  role: PlatformRole
+  /** 平台配置来源。 */
+  source: PlatformSource
+  /** 是否存在用户配置覆盖内置路径。 */
+  overridden?: boolean
   /** 平台展示名称。 */
   name: string
+  /** 可选品牌图标键。 */
+  iconKey?: string
+  /** 支持的目录扫描布局。 */
+  layout: PlatformLayout
+  /** 平台能力是否支持根目录软链。 */
+  rootSymlinkSupported: boolean
+  /** 是否支持作为复制同步目标。 */
+  copySyncSupported: boolean
   /** Skill 根目录。 */
   skillsDir: string
   /** Agent 是否安装。 */
@@ -148,13 +127,13 @@ export interface SkillPlatformStatus {
   linkTargetExists?: boolean
   /** 探测到的版本。 */
   version?: string
-  /** 当前文件系统路径是否允许切换为根目录软链。 */
+  /** 当前文件系统路径和平台能力是否允许切换为根目录软链。 */
   linkSupported: boolean
   /** 可解释的检测说明。 */
   notes: string[]
 }
 
-/** 完整的首次扫描报告。 */
+/** 完整的只读扫描报告。 */
 export interface SkillsScanReport {
   /** 扫描时间。 */
   scannedAt: string
@@ -162,8 +141,6 @@ export interface SkillsScanReport {
   platforms: SkillPlatformId[]
   /** 平台检测状态。 */
   platformStatuses: SkillPlatformStatus[]
-  /** 用户额外选择并成功读取的扫描目录。 */
-  customRoots: SkillCustomScanRoot[]
   /** 扫描到的位置。 */
   locations: SkillLocation[]
   /** 聚合后的 Skill。 */
@@ -172,15 +149,19 @@ export interface SkillsScanReport {
   fingerprint: string
 }
 
-/** 一个受 AskX 管理的平台 Skills 根目录绑定。 */
-export interface ManagedPlatformBinding {
-  /** Agent 平台。 */
+/** 一个受 AskX 管理的接入端根目录软链绑定（统一覆盖内置与用户自定义平台）。 */
+export interface ManagedEndpointBinding {
+  /** 所属平台标识。 */
   platform: SkillPlatformId
+  /** 平台配置来源。 */
+  source: PlatformSource
+  /** 平台展示名称快照。 */
+  name: string
   /** AskX 创建的根目录软链路径。 */
   path: string
   /** 根目录软链预期指向的统一源。 */
   target: string
-  /** 首次接入前的平台 Skills 根目录及其备份位置。 */
+  /** 首次接入前的原 Skills 根目录及其备份位置。 */
   originalRootBackup?: SkillBackupMove | undefined
   /** 最近更新时间。 */
   updatedAt: string
@@ -190,33 +171,13 @@ export interface ManagedPlatformBinding {
   suspendedPath?: string | undefined
 }
 
-/** 一个受 AskX 管理的自定义目录软链绑定。 */
-export interface ManagedCustomLinkBinding {
-  /** 基于软链路径生成的稳定标识。 */
-  id: string
-  /** 用于界面展示的目录名称。 */
-  name: string
-  /** AskX 创建的目录软链路径。 */
-  path: string
-  /** 目录软链预期指向的统一源。 */
-  target: string
-  /** 首次接入前的目录及其备份位置。 */
-  originalRootBackup?: SkillBackupMove | undefined
-  /** 最近更新时间。 */
-  updatedAt: string
-  /** 软链被无损取消的时间；未取消时不存在。 */
-  suspendedAt?: string | undefined
-  /** 取消期间保留受管软链的隐藏路径。 */
-  suspendedPath?: string | undefined
-}
-
 /** 一个受 AskX 管理的逻辑 Skill。 */
 export interface ManagedSkillRecord {
   /** 不随目录重命名变化的标识。 */
   id: string
   /** Skill 目录名称。 */
   name: string
-  /** 系统 Skill 不允许通过普通删除或一键清空移除。 */
+  /** 系统 Skill 不允许通过普通删除、在线编辑或一键清空移除。 */
   kind?: 'system' | 'user' | undefined
   /** 统一源绝对路径。 */
   canonicalPath: string
@@ -544,10 +505,14 @@ export interface ManagedSkillHealth {
   issues: string[]
 }
 
-/** 平台 Skills 根目录绑定的只读健康状态。 */
+/** 接入端 Skills 根目录绑定的只读健康状态。 */
 export interface ManagedPlatformHealth {
-  /** Agent 平台。 */
+  /** Agent 平台标识。 */
   platform: SkillPlatformId
+  /** 平台配置来源。 */
+  source: PlatformSource
+  /** 平台展示名称。 */
+  name: string
   /** 平台当前的接入状态。 */
   status: 'connected' | 'suspended' | 'failed' | 'broken' | 'pending'
   /** 根目录软链当前是否有效。 */
@@ -558,17 +523,17 @@ export interface ManagedPlatformHealth {
   lastAttemptAt?: string | undefined
 }
 
-/** 平台根目录软链支持的状态操作。 */
-export const platformLinkActionSchema = z.enum(['suspend', 'resume'])
+/** 接入端根目录软链支持的状态操作。 */
+export const endpointLinkActionSchema = z.enum(['suspend', 'resume', 'delete'])
 
-/** 平台根目录软链支持的状态操作。 */
-export type PlatformLinkAction = z.infer<typeof platformLinkActionSchema>
+/** 接入端根目录软链支持的状态操作。 */
+export type EndpointLinkAction = z.infer<typeof endpointLinkActionSchema>
 
-/** 平台软链计划中的原子移动操作。 */
-export interface PlatformLinkMoveOperation {
+/** 接入端软链计划中的原子移动操作。 */
+export interface EndpointLinkMoveOperation {
   /** 操作类型。 */
   kind: 'move-path'
-  /** 本次移动的是受管软链还是接入前的平台目录。 */
+  /** 本次移动的是受管软链还是接入前的原目录。 */
   role: 'managed-link' | 'original-root'
   /** 当前路径。 */
   source: string
@@ -576,16 +541,20 @@ export interface PlatformLinkMoveOperation {
   target: string
 }
 
-/** 一个平台软链停用或恢复计划。 */
-export interface PlatformLinkPlan {
+/** 一个统一接入端软链状态操作计划。 */
+export interface EndpointLinkPlan {
   /** 计划标识。 */
   id: string
   /** 计划生成时间。 */
   createdAt: string
-  /** 目标平台。 */
+  /** 目标平台标识。 */
   platform: SkillPlatformId
-  /** 停用或恢复操作。 */
-  action: PlatformLinkAction
+  /** 平台配置来源。 */
+  source: PlatformSource
+  /** 平台展示名称。 */
+  name: string
+  /** 暂停、恢复或移除绑定操作。 */
+  action: EndpointLinkAction
   /** 平台正常使用的 Skills 根路径。 */
   path: string
   /** 平台软链预期指向的统一源。 */
@@ -599,21 +568,25 @@ export interface PlatformLinkPlan {
   /** 计划基于的文件系统状态指纹。 */
   detectionFingerprint: string
   /** 实际需要执行的原子操作；幂等请求时为空。 */
-  operations: PlatformLinkMoveOperation[]
+  operations: EndpointLinkMoveOperation[]
   /** 计划授权指纹。 */
   hash: string
 }
 
-/** 一个平台软链状态操作的回执。 */
-export interface PlatformLinkReceipt {
+/** 一个统一接入端软链状态操作的回执。 */
+export interface EndpointLinkReceipt {
   /** 回执标识。 */
   id: string
   /** 对应计划指纹。 */
   planHash: string
-  /** 目标平台。 */
+  /** 目标平台标识。 */
   platform: SkillPlatformId
+  /** 平台配置来源。 */
+  source: PlatformSource
+  /** 平台展示名称。 */
+  name: string
   /** 已确认的状态操作。 */
-  action: PlatformLinkAction
+  action: EndpointLinkAction
   /** 应用或幂等跳过状态。 */
   status: 'applied' | 'skipped'
   /** 操作完成时间。 */
@@ -630,108 +603,6 @@ export interface PlatformLinkReceipt {
   originalRootBackup?: SkillBackupMove | undefined
 }
 
-/** 自定义目录软链支持的状态操作。 */
-export const customLinkActionSchema = z.enum(['suspend', 'resume', 'delete'])
-
-/** 自定义目录软链支持的状态操作。 */
-export type CustomLinkAction = z.infer<typeof customLinkActionSchema>
-
-/** 自定义目录软链计划中的原子移动操作。 */
-export interface CustomLinkMoveOperation {
-  /** 操作类型。 */
-  kind: 'move-path'
-  /** 本次移动的是受管软链还是接入前的原目录。 */
-  role: 'managed-link' | 'original-root'
-  /** 当前路径。 */
-  source: string
-  /** 原子移动后的路径。 */
-  target: string
-}
-
-/** 一个自定义目录软链状态操作计划。 */
-export interface CustomLinkPlan {
-  /** 计划标识。 */
-  id: string
-  /** 计划生成时间。 */
-  createdAt: string
-  /** Manifest 中的自定义绑定标识。 */
-  bindingId: string
-  /** 自定义目录展示名称。 */
-  name: string
-  /** 已确认的状态操作。 */
-  action: CustomLinkAction
-  /** 自定义目录的正常使用路径。 */
-  path: string
-  /** 软链预期指向的统一源。 */
-  target: string
-  /** 取消期间保存软链的隐藏路径。 */
-  suspendedPath: string
-  /** 接入前的自定义目录及其备份位置。 */
-  originalRootBackup?: SkillBackupMove | undefined
-  /** 计划基于的 manifest 版本。 */
-  manifestRevision: number
-  /** 计划基于的文件系统状态指纹。 */
-  detectionFingerprint: string
-  /** 实际需要执行的原子移动操作。 */
-  operations: CustomLinkMoveOperation[]
-  /** 计划授权指纹。 */
-  hash: string
-}
-
-/** 一个自定义目录软链状态操作回执。 */
-export interface CustomLinkReceipt {
-  /** 回执标识。 */
-  id: string
-  /** 对应计划指纹。 */
-  planHash: string
-  /** Manifest 中的自定义绑定标识。 */
-  bindingId: string
-  /** 已确认的状态操作。 */
-  action: CustomLinkAction
-  /** 应用或幂等跳过状态。 */
-  status: 'applied' | 'skipped'
-  /** 操作完成时间。 */
-  appliedAt: string
-  /** 操作完成后的 manifest 版本。 */
-  manifestRevision: number
-  /** 自定义目录的正常使用路径。 */
-  path: string
-  /** 软链预期指向的统一源。 */
-  target: string
-  /** 取消期间保存软链的隐藏路径。 */
-  suspendedPath: string
-  /** 接入前的自定义目录及其备份位置。 */
-  originalRootBackup?: SkillBackupMove | undefined
-}
-
-/** 移除一个自定义扫描来源的确认计划。 */
-export interface SkillCustomRootRemovalPlan {
-  /** 计划标识。 */
-  id: string
-  /** 计划生成时间。 */
-  createdAt: string
-  /** 要从默认扫描来源中移除的目录。 */
-  root: SkillCustomScanRoot
-  /** 计划基于的 manifest 版本。 */
-  manifestRevision: number
-  /** 用户授权所对应的稳定指纹。 */
-  hash: string
-}
-
-/** 移除一个自定义扫描来源后的回执。 */
-export interface SkillCustomRootRemovalReceipt {
-  /** 回执标识。 */
-  id: string
-  /** 对应计划指纹。 */
-  planHash: string
-  /** 操作完成时间。 */
-  appliedAt: string
-  /** 被移除的扫描来源。 */
-  root: SkillCustomScanRoot
-  /** 操作完成后的 manifest 版本。 */
-  manifestRevision: number
-}
-
 /** 最近一次完成的扫描信息。 */
 export interface SkillsLastScan {
   /** 扫描完成时间。 */
@@ -742,26 +613,24 @@ export interface SkillsLastScan {
   platforms: SkillPlatformId[]
 }
 
-/** Skills 持久化管理清单。 */
+/** Skills 持久化管理清单（v4 统一接入端模型）。 */
 export interface SkillsManifest {
   /** 数据格式版本。 */
-  version: 2 | 3
+  version: 4
   /** 并发写入版本。 */
   revision: number
   /** 首次初始化完成时间。 */
   initializedAt: string
+  /** 已启用扫描与管理记忆的平台列表（唯一权威）。 */
+  enabledPlatforms: SkillPlatformId[]
   /** 最近一次完成的扫描。 */
   lastScan: SkillsLastScan
-  /** AskX 已接管的 Skill。 */
+  /** AskX 已接管的共享 Skill。 */
   skills: ManagedSkillRecord[]
   /** 不参与平台软链或导出的本地专属 Skill。 */
   localSkills?: ManagedLocalSkillRecord[] | undefined
-  /** 后续添加 Skill 时默认复用的自定义扫描来源。 */
-  customRoots?: SkillCustomScanRoot[] | undefined
-  /** AskX 创建的平台 Skills 根目录绑定。 */
-  platformBindings: ManagedPlatformBinding[]
-  /** AskX 创建的自定义目录软链绑定。 */
-  customLinkBindings?: ManagedCustomLinkBinding[] | undefined
+  /** 统一管理的平台/自定义接入端根目录绑定。 */
+  endpointBindings: ManagedEndpointBinding[]
   /** 是否来自旧版逐 Skill 软链清单，等待重新接入平台根目录。 */
   migrationRequired?: boolean | undefined
 }
@@ -799,38 +668,26 @@ export interface SkillCopyCanonicalOperation {
   targetPath: string
 }
 
-/** 建立平台受管链接操作。 */
-export interface SkillBindPlatformOperation {
+/** 建立统一接入端受管链接操作。 */
+export interface SkillBindEndpointOperation {
   /** 操作类型。 */
-  kind: 'bind-platform'
-  /** 保存时针对当前平台执行的幂等动作。 */
+  kind: 'bind-endpoint'
+  /** 保存时针对当前接入端执行的幂等动作。 */
   action: 'bind' | 'resume' | 'suspend' | 'skip' | 'keep-external' | 'takeover'
-  /** 目标平台。 */
+  /** 目标平台标识。 */
   platform: SkillPlatformId
-  /** 将被替换的平台 Skills 根路径。 */
+  /** 平台配置来源。 */
+  source: PlatformSource
+  /** 平台展示名称。 */
+  name: string
+  /** 将被替换的 Skills 根路径。 */
   path: string
-  /** 平台根路径最终指向的 AskX 统一目录。 */
+  /** 根路径最终指向的 AskX 统一目录。 */
   target: string
   /** 接管外部软链前检测到的原目标。 */
-  externalLinkTarget?: string
+  externalLinkTarget?: string | undefined
   /** 根据已知平台目录推断出的可能来源平台。 */
-  suspectedOwnerPlatform?: SkillPlatformId
-}
-
-/** 建立自定义目录受管链接操作。 */
-export interface SkillBindCustomRootOperation {
-  /** 操作类型。 */
-  kind: 'bind-custom-root'
-  /** 保存时针对当前目录执行的幂等动作。 */
-  action: 'bind' | 'resume' | 'suspend' | 'skip'
-  /** 基于目标路径生成的稳定标识。 */
-  id: string
-  /** 用于界面展示的目录名称。 */
-  name: string
-  /** 将被替换为软链的目录路径。 */
-  path: string
-  /** 目录最终指向的 AskX 统一目录。 */
-  target: string
+  suspectedOwnerPlatform?: SkillPlatformId | undefined
 }
 
 /** 选择覆盖统一版本的来源。 */
@@ -862,8 +719,7 @@ export type SkillPlanOperation =
   | SkillKeepOperation
   | SkillArchiveOperation
   | SkillCopyCanonicalOperation
-  | SkillBindPlatformOperation
-  | SkillBindCustomRootOperation
+  | SkillBindEndpointOperation
   | SkillSelectSourceOperation
   | SkillReplaceOperation
   | SkillWriteRenamedOperation
@@ -886,7 +742,7 @@ export interface SkillPlanUnit {
   warnings: string[]
 }
 
-/** 首次接管的批量计划。 */
+/** 首次接管或同步的批量计划。 */
 export interface SkillsBatchPlan {
   /** 计划标识。 */
   id: string
@@ -902,20 +758,16 @@ export interface SkillsBatchPlan {
   mode: SkillsBatchMode
   /** 本批次如何更新扫描来源与绑定配置。 */
   configurationStrategy: SkillsConfigurationStrategy
-  /** 本次管理平台。 */
+  /** 本次扫描与处理的平台标识。 */
   platforms: SkillPlatformId[]
-  /** 本次只读扫描使用的额外来源目录。 */
-  customRoots: string[]
   /** 每个 Skill 的事务单元。 */
   units: SkillPlanUnit[]
   /** 当前 registry revision；系统 Skill 尚未安装时为零。 */
   registryRevision: number
   /** 首次初始化时明确安装默认系统 Skill。 */
   systemSkillAction: 'install' | 'none'
-  /** 每个平台最终创建的根目录绑定操作。 */
-  platformOperations: SkillBindPlatformOperation[]
-  /** 每个自定义使用目录最终创建的根目录绑定操作。 */
-  customLinkOperations: SkillBindCustomRootOperation[]
+  /** 每个接入端最终执行的根目录绑定操作。 */
+  endpointOperations: SkillBindEndpointOperation[]
   /** 整个批次的稳定授权指纹。 */
   hash: string
 }
@@ -947,36 +799,22 @@ export interface SkillTransactionResult {
   warnings: string[]
 }
 
-/** 一个平台根目录绑定的执行结果。 */
-export interface PlatformBindingResult {
-  /** Agent 平台。 */
+/** 一个接入端根目录绑定的执行结果。 */
+export interface EndpointBindingResult {
+  /** Agent 平台标识。 */
   platform: SkillPlatformId
+  /** 平台配置来源。 */
+  source: PlatformSource
+  /** 平台展示名称。 */
+  name: string
   /** 平台 Skills 根路径。 */
   path: string
   /** AskX 统一 Skills 根路径。 */
   target: string
   /** 执行状态。 */
   status: 'applied' | 'failed' | 'rolled-back' | 'skipped'
-  /** 原平台目录备份，原路径不存在时为空。 */
-  backup?: SkillBackupMove
-  /** 错误或提示。 */
-  warnings: string[]
-}
-
-/** 一个自定义目录绑定的执行结果。 */
-export interface CustomLinkBindingResult {
-  /** 绑定稳定标识。 */
-  id: string
-  /** 用于界面展示的目录名称。 */
-  name: string
-  /** 自定义软链路径。 */
-  path: string
-  /** AskX 统一 Skills 根路径。 */
-  target: string
-  /** 执行状态。 */
-  status: 'applied' | 'failed' | 'rolled-back' | 'skipped'
   /** 原目录备份，原路径不存在时为空。 */
-  backup?: SkillBackupMove
+  backup?: SkillBackupMove | undefined
   /** 错误或提示。 */
   warnings: string[]
 }
@@ -993,10 +831,8 @@ export interface SkillsBatchReceipt {
   manifestRevision: number
   /** 各 Skill 独立结果。 */
   results: SkillTransactionResult[]
-  /** 平台根目录代理结果。 */
-  platformResults: PlatformBindingResult[]
-  /** 自定义目录代理结果。 */
-  customLinkResults: CustomLinkBindingResult[]
+  /** 全部接入端根目录代理结果。 */
+  endpointResults: EndpointBindingResult[]
 }
 
 /** Skills 批次回滚前展示并授权的不可变计划。 */
@@ -1021,27 +857,27 @@ export interface SkillsBootstrap {
   initialized: boolean
   /** 当前 manifest 版本。 */
   manifestRevision: number
+  /** 用户自定义平台配置 revision。 */
+  userPlatformsRevision: number
   /** AskX 统一 Skill 源目录。 */
   canonicalSkillsDir: string
   /** AskX 本地专属 Skill 目录。 */
   localSkillsDir: string
   /** 默认系统 Skill 当前健康状态。 */
   systemSkillHealth: SystemSkillHealth
-  /** 平台预检测结果。 */
+  /** 已启用扫描的平台列表（manifest 权威）。 */
+  enabledPlatforms: SkillPlatformId[]
+  /** 全部已注册平台（内置 + 用户自定义）的实时只读检测状态。 */
   platforms: SkillPlatformStatus[]
-  /** 已接管的 Skill。 */
+  /** 已接管的共享 Skill。 */
   managedSkills: ManagedSkillRecord[]
   /** 本地专属 Skill。 */
   localSkills: ManagedLocalSkillRecord[]
   /** 已接管 Skill 的实时只读健康状态。 */
   managedHealth: ManagedSkillHealth[]
-  /** 已保存的自定义扫描来源。 */
-  customRoots: SkillCustomScanRoot[]
-  /** Manifest 登记的平台根目录绑定。 */
-  platformBindings: ManagedPlatformBinding[]
-  /** Manifest 登记的自定义目录软链绑定。 */
-  customLinkBindings: ManagedCustomLinkBinding[]
-  /** 平台根目录绑定的实时健康状态。 */
+  /** Manifest 登记的统一接入端根目录绑定。 */
+  endpointBindings: ManagedEndpointBinding[]
+  /** 全部已注册平台的根目录绑定实时健康状态。 */
   platformHealth: ManagedPlatformHealth[]
 }
 
@@ -1055,9 +891,11 @@ export const skillTransactionResultSchema = z.object({
   warnings: z.array(z.string()),
 })
 
-/** Zod 使用的平台根目录绑定 schema。 */
-export const managedPlatformBindingSchema = z.object({
+/** Zod 使用的统一接入端绑定 schema。 */
+export const managedEndpointBindingSchema = z.object({
   platform: skillPlatformIdSchema,
+  source: z.enum(['builtin', 'user']).default('builtin'),
+  name: z.string().min(1),
   path: z.string().min(1),
   target: z.string().min(1),
   originalRootBackup: z.object({ originalPath: z.string().min(1), backupPath: z.string().min(1) }).optional(),
@@ -1066,18 +904,20 @@ export const managedPlatformBindingSchema = z.object({
   suspendedPath: z.string().min(1).optional(),
 }).refine(
   (binding) => Boolean(binding.suspendedAt) === Boolean(binding.suspendedPath),
-  { message: '平台软链的停用时间和保留路径必须同时存在。' },
+  { message: '软链的停用时间和保留路径必须同时存在。' },
 ).refine(
   (binding) => !binding.originalRootBackup || binding.originalRootBackup.originalPath === binding.path,
-  { message: '平台原目录备份必须对应当前平台路径。' },
+  { message: '原目录备份必须对应当前接入端路径。' },
 )
 
-/** Zod 使用的平台软链状态计划 schema。 */
-export const platformLinkPlanSchema = z.object({
+/** Zod 使用的统一接入端软链状态计划 schema。 */
+export const endpointLinkPlanSchema = z.object({
   id: z.string().uuid(),
   createdAt: z.string().datetime(),
   platform: skillPlatformIdSchema,
-  action: platformLinkActionSchema,
+  source: z.enum(['builtin', 'user']),
+  name: z.string().min(1),
+  action: endpointLinkActionSchema,
   path: z.string().min(1),
   target: z.string().min(1),
   suspendedPath: z.string().min(1),
@@ -1093,7 +933,7 @@ export const platformLinkPlanSchema = z.object({
   hash: z.string().min(1),
 }).refine(
   (plan) => !plan.originalRootBackup || plan.originalRootBackup.originalPath === plan.path,
-  { message: '平台原目录备份必须对应计划中的平台路径。' },
+  { message: '原目录备份必须对应计划中的接入端路径。' },
 )
 
 /** Zod 使用的受管 Skill schema。 */
@@ -1118,58 +958,6 @@ export const managedSkillRecordSchema = z.object({
 export const managedLocalSkillRecordSchema = managedSkillRecordSchema.extend({
   kind: z.literal('user'),
   localPath: z.string().min(1),
-})
-
-/** Zod 使用的自定义目录软链绑定 schema。 */
-export const managedCustomLinkBindingSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  path: z.string().min(1),
-  target: z.string().min(1),
-  originalRootBackup: z.object({ originalPath: z.string().min(1), backupPath: z.string().min(1) }).optional(),
-  updatedAt: z.string().datetime(),
-  suspendedAt: z.string().datetime().optional(),
-  suspendedPath: z.string().min(1).optional(),
-}).refine(
-  (binding) => Boolean(binding.suspendedAt) === Boolean(binding.suspendedPath),
-  { message: '自定义目录软链的取消时间和保留路径必须同时存在。' },
-).refine(
-  (binding) => !binding.originalRootBackup || binding.originalRootBackup.originalPath === binding.path,
-  { message: '自定义目录备份必须对应当前软链路径。' },
-)
-
-/** Zod 使用的自定义目录软链状态计划 schema。 */
-export const customLinkPlanSchema = z.object({
-  id: z.string().uuid(),
-  createdAt: z.string().datetime(),
-  bindingId: z.string().min(1),
-  name: z.string().min(1),
-  action: customLinkActionSchema,
-  path: z.string().min(1),
-  target: z.string().min(1),
-  suspendedPath: z.string().min(1),
-  originalRootBackup: z.object({ originalPath: z.string().min(1), backupPath: z.string().min(1) }).optional(),
-  manifestRevision: z.number().int().nonnegative(),
-  detectionFingerprint: z.string().min(1),
-  operations: z.array(z.object({
-    kind: z.literal('move-path'),
-    role: z.enum(['managed-link', 'original-root']),
-    source: z.string().min(1),
-    target: z.string().min(1),
-  })).max(2),
-  hash: z.string().min(1),
-}).refine(
-  (plan) => !plan.originalRootBackup || plan.originalRootBackup.originalPath === plan.path,
-  { message: '自定义目录原始备份必须对应计划中的软链路径。' },
-)
-
-/** Zod 使用的自定义扫描来源移除计划 schema。 */
-export const skillCustomRootRemovalPlanSchema = z.object({
-  id: z.string().uuid(),
-  createdAt: z.string().datetime(),
-  root: skillCustomScanRootSchema,
-  manifestRevision: z.number().int().nonnegative(),
-  hash: z.string().min(1),
 })
 
 /** Zod 使用的受管 Skill 文件更新计划 schema。 */
@@ -1242,11 +1030,12 @@ export const skillCopyBatchPlanSchema = z.object({
   hash: z.string().min(1),
 })
 
-/** Zod 使用的 manifest schema。 */
+/** Zod 使用的 v4 manifest schema。 */
 export const skillsManifestSchema = z.object({
-  version: z.literal(3),
+  version: z.literal(4),
   revision: z.number().int().nonnegative(),
   initializedAt: z.string().datetime(),
+  enabledPlatforms: z.array(skillPlatformIdSchema).default([]),
   lastScan: z.object({
     scannedAt: z.string().datetime(),
     fingerprint: z.string().min(1),
@@ -1254,9 +1043,7 @@ export const skillsManifestSchema = z.object({
   }),
   skills: z.array(managedSkillRecordSchema),
   localSkills: z.array(managedLocalSkillRecordSchema).default([]),
-  customRoots: z.array(skillCustomScanRootSchema).max(MAX_CUSTOM_SKILL_DIRECTORIES).default([]),
-  platformBindings: z.array(managedPlatformBindingSchema),
-  customLinkBindings: z.array(managedCustomLinkBindingSchema).max(MAX_CUSTOM_SKILL_DIRECTORIES).default([]),
+  endpointBindings: z.array(managedEndpointBindingSchema).default([]),
   migrationRequired: z.boolean().optional(),
 })
 
@@ -1270,13 +1057,25 @@ export const skillDecisionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('archive'), locationIds: z.array(z.string().min(1)).min(1) }),
 ])
 
+/** 统一接入端绑定操作 schema。 */
+export const skillBindEndpointOperationSchema = z.object({
+  kind: z.literal('bind-endpoint'),
+  action: z.enum(['bind', 'resume', 'suspend', 'skip', 'keep-external', 'takeover']),
+  platform: skillPlatformIdSchema,
+  source: z.enum(['builtin', 'user']),
+  name: z.string().min(1),
+  path: z.string().min(1),
+  target: z.string().min(1),
+  externalLinkTarget: z.string().min(1).optional(),
+  suspectedOwnerPlatform: skillPlatformIdSchema.optional(),
+})
+
 /** Zod 使用的计划操作 schema。 */
 export const skillPlanOperationSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('keep') }),
   z.object({ kind: z.literal('archive'), path: z.string().min(1) }),
   z.object({ kind: z.literal('copy-canonical'), sourcePath: z.string().min(1), targetPath: z.string().min(1) }),
-  z.object({ kind: z.literal('bind-platform'), action: z.enum(['bind', 'resume', 'suspend', 'skip', 'keep-external', 'takeover']), platform: skillPlatformIdSchema, path: z.string().min(1), target: z.string().min(1), externalLinkTarget: z.string().min(1).optional(), suspectedOwnerPlatform: skillPlatformIdSchema.optional() }),
-  z.object({ kind: z.literal('bind-custom-root'), action: z.enum(['bind', 'resume', 'suspend', 'skip']), id: z.string().min(1), name: z.string().min(1), path: z.string().min(1), target: z.string().min(1) }),
+  skillBindEndpointOperationSchema,
   z.object({ kind: z.literal('select-source'), sourcePath: z.string().min(1) }),
   z.object({ kind: z.literal('replace'), path: z.string().min(1) }),
   z.object({ kind: z.literal('write-renamed'), name: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/) }),
@@ -1292,7 +1091,6 @@ export const skillsBatchPlanSchema = z.object({
   mode: skillsBatchModeSchema,
   configurationStrategy: z.enum(['replace', 'merge', 'preserve']),
   platforms: z.array(skillPlatformIdSchema),
-  customRoots: z.array(z.string().min(1)).max(MAX_CUSTOM_SKILL_DIRECTORIES),
   units: z.array(z.object({
     id: z.string().uuid(),
     skillName: z.string().min(1),
@@ -1304,39 +1102,14 @@ export const skillsBatchPlanSchema = z.object({
   })),
   registryRevision: z.number().int().nonnegative().default(0),
   systemSkillAction: z.enum(['install', 'none']).default('none'),
-  platformOperations: z.array(z.object({
-    kind: z.literal('bind-platform'),
-    action: z.enum(['bind', 'resume', 'suspend', 'skip', 'keep-external', 'takeover']),
-    platform: skillPlatformIdSchema,
-    path: z.string().min(1),
-    target: z.string().min(1),
-    externalLinkTarget: z.string().min(1).optional(),
-    suspectedOwnerPlatform: skillPlatformIdSchema.optional(),
-  })),
-  customLinkOperations: z.array(z.object({
-    kind: z.literal('bind-custom-root'),
-    action: z.enum(['bind', 'resume', 'suspend', 'skip']),
-    id: z.string().min(1),
-    name: z.string().min(1),
-    path: z.string().min(1),
-    target: z.string().min(1),
-  })).max(MAX_CUSTOM_SKILL_DIRECTORIES).default([]),
+  endpointOperations: z.array(skillBindEndpointOperationSchema),
   hash: z.string().min(1),
 })
 
-/** Zod 使用的平台根目录绑定执行结果 schema。 */
-export const platformBindingResultSchema = z.object({
+/** Zod 使用的接入端根目录绑定执行结果 schema。 */
+export const endpointBindingResultSchema = z.object({
   platform: skillPlatformIdSchema,
-  path: z.string().min(1),
-  target: z.string().min(1),
-  status: z.enum(['applied', 'failed', 'rolled-back', 'skipped']),
-  backup: z.object({ originalPath: z.string(), backupPath: z.string() }).optional(),
-  warnings: z.array(z.string()),
-})
-
-/** Zod 使用的自定义目录绑定执行结果 schema。 */
-export const customLinkBindingResultSchema = z.object({
-  id: z.string().min(1),
+  source: z.enum(['builtin', 'user']).default('builtin'),
   name: z.string().min(1),
   path: z.string().min(1),
   target: z.string().min(1),

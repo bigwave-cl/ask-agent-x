@@ -39,11 +39,27 @@
     "./skill-management-manager": {
       "types": "./dist/skill-management-manager.d.ts",
       "import": "./dist/skill-management-manager.js"
+    },
+    "./endpoint-link-manager": {
+      "types": "./dist/endpoint-link-manager.d.ts",
+      "import": "./dist/endpoint-link-manager.js"
+    },
+    "./platform-config-manager": {
+      "types": "./dist/platform-config-manager.d.ts",
+      "import": "./dist/platform-config-manager.js"
+    },
+    "./skill-file-manager": {
+      "types": "./dist/skill-file-manager.d.ts",
+      "import": "./dist/skill-file-manager.js"
+    },
+    "./skill-copy-manager": {
+      "types": "./dist/skill-copy-manager.d.ts",
+      "import": "./dist/skill-copy-manager.js"
     }
   },
   "scripts": {
-    "build": "tsup src/skills-module.ts src/scanner.ts src/skill-types.ts src/canonical-source-manager.ts src/skill-manager-metadata.ts src/skill-manager-registry.ts src/builtin-skill-manager.ts src/local-skill-manager.ts src/skill-management-manager.ts --format esm --dts --clean && node scripts/copy-builtin-skills.mjs",
-    "dev": "node scripts/copy-builtin-skills.mjs && tsup src/skills-module.ts src/scanner.ts src/skill-types.ts src/canonical-source-manager.ts src/skill-manager-metadata.ts src/skill-manager-registry.ts src/builtin-skill-manager.ts src/local-skill-manager.ts src/skill-management-manager.ts --format esm --dts --watch",
+    "build": "tsup src/skills-module.ts src/scanner.ts src/skill-types.ts src/canonical-source-manager.ts src/skill-manager-metadata.ts src/skill-manager-registry.ts src/builtin-skill-manager.ts src/local-skill-manager.ts src/skill-management-manager.ts src/endpoint-link-manager.ts src/platform-config-manager.ts src/skill-file-manager.ts src/skill-copy-manager.ts --format esm --dts --clean && node scripts/copy-builtin-skills.mjs",
+    "dev": "node scripts/copy-builtin-skills.mjs && tsup src/skills-module.ts src/scanner.ts src/skill-types.ts src/canonical-source-manager.ts src/skill-manager-metadata.ts src/skill-manager-registry.ts src/builtin-skill-manager.ts src/local-skill-manager.ts src/skill-management-manager.ts src/endpoint-link-manager.ts src/platform-config-manager.ts src/skill-file-manager.ts src/skill-copy-manager.ts --format esm --dts --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

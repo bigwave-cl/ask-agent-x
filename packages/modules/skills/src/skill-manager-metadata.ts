@@ -100,10 +100,16 @@ function isRuntimeRegistry(root: string, path: string): boolean {
   return basename(root) === ASKX_SKILL_MANAGER_NAME && (path === 'registry' || path.startsWith('registry/'))
 }
 
-/** 为 Skill 目录生成可配置排除项的稳定 SHA-256。 */
-async function hashDirectory(root: string, businessOnly: boolean): Promise<string> {
-  const hash = createHash('sha256')
-  /** 按稳定顺序读取一个真实目录。 */
+/**
+ * 单次遍历目录并按需同步计算完整事务指纹与排除管理元数据的业务指纹。
+ * @param root Skill 根目录路径。
+ * @returns 完整事务指纹与业务内容指纹。
+ */
+export async function fingerprintManagedSkill(root: string): Promise<ManagedSkillFingerprint> {
+  const fullHash = createHash('sha256')
+  const businessHash = createHash('sha256')
+
+  /** 按稳定顺序遍历真实目录，每个文件只读取一次磁盘字节。 */
   async function visit(directory: string): Promise<void> {
     const entries = await readdir(directory, { withFileTypes: true })
     entries.sort((left, right) => left.name.localeCompare(right.name))
@@ -111,20 +117,53 @@ async function hashDirectory(root: string, businessOnly: boolean): Promise<strin
       const path = join(directory, entry.name)
       const name = relative(root, path).split('\\').join('/')
       if (isRuntimeRegistry(root, name)) continue
-      if (businessOnly && (name === SKILL_MANAGER_METADATA_FILE || name === '.skill-sync.json')) continue
-      if (entry.isDirectory()) await visit(path)
-      else if (entry.isFile()) hash.update(name).update('\0').update(await readFile(path)).update('\0')
-      else if (entry.isSymbolicLink()) hash.update(name).update('\0link:').update(await readlink(path)).update('\0')
+      const excludedFromBusiness = name === SKILL_MANAGER_METADATA_FILE || name === '.skill-sync.json'
+      if (entry.isDirectory()) {
+        await visit(path)
+      } else if (entry.isFile()) {
+        const bytes = await readFile(path)
+        fullHash.update(name).update('\0').update(bytes).update('\0')
+        if (!excludedFromBusiness) {
+          businessHash.update(name).update('\0').update(bytes).update('\0')
+        }
+      } else if (entry.isSymbolicLink()) {
+        const target = await readlink(path)
+        fullHash.update(name).update('\0link:').update(target).update('\0')
+        if (!excludedFromBusiness) {
+          businessHash.update(name).update('\0link:').update(target).update('\0')
+        }
+      }
     }
   }
+
   await visit(root)
-  return hash.digest('hex')
+  return { contentHash: fullHash.digest('hex'), businessContentHash: businessHash.digest('hex') }
 }
 
-/** 读取事务指纹和版本业务指纹。 */
-export async function fingerprintManagedSkill(root: string): Promise<ManagedSkillFingerprint> {
-  const [contentHash, businessContentHash] = await Promise.all([hashDirectory(root, false), hashDirectory(root, true)])
-  return { contentHash, businessContentHash }
+/**
+ * 仅计算完整事务内容指纹，避免只需事务校验时额外维护第二份摘要。
+ * @param root Skill 根目录路径。
+ * @returns 完整内容 SHA-256 指纹。
+ */
+export async function hashSkillContentOnly(root: string): Promise<string> {
+  const fullHash = createHash('sha256')
+
+  /** 按稳定顺序遍历真实目录。 */
+  async function visit(directory: string): Promise<void> {
+    const entries = await readdir(directory, { withFileTypes: true })
+    entries.sort((left, right) => left.name.localeCompare(right.name))
+    for (const entry of entries) {
+      const path = join(directory, entry.name)
+      const name = relative(root, path).split('\\').join('/')
+      if (isRuntimeRegistry(root, name)) continue
+      if (entry.isDirectory()) await visit(path)
+      else if (entry.isFile()) fullHash.update(name).update('\0').update(await readFile(path)).update('\0')
+      else if (entry.isSymbolicLink()) fullHash.update(name).update('\0link:').update(await readlink(path)).update('\0')
+    }
+  }
+
+  await visit(root)
+  return fullHash.digest('hex')
 }
 
 /** 读取并校验可选的 Skill Manager 身份。 */

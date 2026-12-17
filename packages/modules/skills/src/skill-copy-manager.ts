@@ -142,9 +142,10 @@ async function resolveTargetRoot(context: SkillCopyManagerContext, target: Skill
     if (!isAbsolute(target.path)) throw new Error('同步目标必须是绝对路径。')
     return resolve(target.path)
   }
-  const platforms = await detectSkillPlatforms(context.homeDir)
+  const platforms = await detectSkillPlatforms(context.homeDir, context.manifestStore.dataDir)
   const platform = platforms.find((entry) => entry.id === target.platform)
   if (!platform) throw new Error(`找不到目标平台：${target.platform}`)
+  if (!platform.copySyncSupported) throw new Error(`平台 ${platform.name} 不支持批量复制同步。`)
   return resolve(platform.skillsDir)
 }
 
@@ -153,7 +154,7 @@ async function assertTargetScope(context: SkillCopyManagerContext, target: Skill
   const dataRoot = resolve(context.manifestStore.dataDir)
   const manifest = await context.manifestStore.read()
   if (target.kind === 'platform') {
-    const binding = manifest?.platformBindings.find((entry) => entry.platform === target.platform)
+    const binding = manifest?.endpointBindings.find((entry) => entry.platform === target.platform)
     if (binding && !binding.suspendedAt) throw new Error('该平台已经通过软链使用统一源，无需再次同步。')
   }
   if (resolve(destinationPath) === resolve(sourcePath) || isPathInside(sourcePath, destinationPath) || isPathInside(destinationPath, sourcePath)) {
@@ -402,14 +403,14 @@ export async function applySkillCopyPlan(
   try {
     if (rootWasMissing) await mkdir(plan.targetRoot, { recursive: true, mode: 0o700 })
     if (await pathExists(stagingPath) || await pathExists(previousPath)) throw new Error('同步事务暂存路径已被占用。')
-    await cp(plan.sourcePath, stagingPath, { recursive: true, dereference: false, preserveTimestamps: true, errorOnExist: true })
+    await cp(plan.sourcePath, stagingPath, { recursive: true, dereference: false, verbatimSymlinks: true, preserveTimestamps: true, errorOnExist: true })
     if (await hashSkillDirectory(stagingPath) !== plan.sourceContentHash) throw new Error('Skill 写入暂存区后校验失败。')
 
     if (plan.targetState === 'conflict') {
       if (!plan.backupPath || !plan.previousTargetHash) throw new Error('覆盖计划缺少目标备份信息。')
       if (await pathExists(plan.backupPath)) throw new Error('同步备份位置已被占用。')
       await mkdir(dirname(plan.backupPath), { recursive: true, mode: 0o700 })
-      await cp(plan.destinationPath, plan.backupPath, { recursive: true, dereference: false, preserveTimestamps: true, errorOnExist: true })
+      await cp(plan.destinationPath, plan.backupPath, { recursive: true, dereference: false, verbatimSymlinks: true, preserveTimestamps: true, errorOnExist: true })
       if (await hashSkillDirectory(plan.backupPath) !== plan.previousTargetHash) throw new Error('目标内容备份校验失败。')
       backup = { originalPath: plan.destinationPath, backupPath: plan.backupPath }
       await rename(plan.destinationPath, previousPath)

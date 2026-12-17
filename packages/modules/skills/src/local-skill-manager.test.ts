@@ -54,13 +54,14 @@ async function createFixture(): Promise<{ manifestStore: SkillsManifestStore; lo
   const systemSkill = await installBuiltinSkillManager(canonicalRoot)
   const manifestStore = new SkillsManifestStore(dataDir)
   await manifestStore.write({
-    version: 3,
+    version: 4,
     revision: 0,
     initializedAt: new Date().toISOString(),
+    enabledPlatforms: ['claude'],
     lastScan: { scannedAt: new Date().toISOString(), fingerprint: 'fixture', platforms: ['claude'] },
     skills: [systemSkill],
     localSkills: [localSkill],
-    platformBindings: [],
+    endpointBindings: [],
   }, 0)
   return { manifestStore, localSkill }
 }

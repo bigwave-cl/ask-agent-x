@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SkillsManifestStore } from './manifest-store.js'
 import { applySkillFileUpdatePlan, createSkillFileUpdatePlan, inspectManagedSkillDetail, readManagedSkillFile } from './skill-file-manager.js'
+import { installBuiltinSkillManager } from './builtin-skill-manager.js'
 import { hashSkillDirectory } from './scanner.js'
 
 /** 当前测试创建的临时数据目录。 */
@@ -26,12 +27,14 @@ async function createFixture() {
   const contentHash = await hashSkillDirectory(skillPath)
   const manifestStore = new SkillsManifestStore(dataDir)
   await manifestStore.write({
-    version: 2,
+    version: 4,
     revision: 0,
     initializedAt: new Date().toISOString(),
+    enabledPlatforms: ['codex'],
     lastScan: { scannedAt: new Date().toISOString(), fingerprint: 'fixture', platforms: ['codex'] },
     skills: [{ id: skillId, name: 'demo-skill', canonicalPath: skillPath, contentHash, updatedAt: new Date().toISOString() }],
-    platformBindings: [],
+    localSkills: [],
+    endpointBindings: [],
   }, 0)
   return { dataDir, skillId, skillPath, manifestStore }
 }
@@ -47,13 +50,14 @@ async function createLocalFixture() {
   const contentHash = await hashSkillDirectory(skillPath)
   const manifestStore = new SkillsManifestStore(dataDir)
   await manifestStore.write({
-    version: 2,
+    version: 4,
     revision: 0,
     initializedAt: new Date().toISOString(),
+    enabledPlatforms: [],
     lastScan: { scannedAt: new Date().toISOString(), fingerprint: 'local-fixture', platforms: [] },
     skills: [],
     localSkills: [{ id: skillId, name: 'local-demo', kind: 'user', canonicalPath: skillPath, localPath: skillPath, contentHash, updatedAt: new Date().toISOString() }],
-    platformBindings: [],
+    endpointBindings: [],
   }, 0)
   return { dataDir, skillId, skillPath, manifestStore }
 }
@@ -147,5 +151,38 @@ describe('Skill 文件管理', () => {
     }, manifest!.revision)
 
     await expect(inspectManagedSkillDetail({ manifestStore: fixture.manifestStore }, fixture.skillId)).rejects.toThrow('本地专属路径超出')
+  })
+
+  it('系统内置 Skill 目录文件为只读，并拒绝生成或应用编辑计划', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'askx-system-skill-readonly-'))
+    temporaryDirectories.push(dataDir)
+    const canonicalRoot = join(dataDir, 'skills')
+    await mkdir(canonicalRoot, { recursive: true })
+    const systemRecord = await installBuiltinSkillManager(canonicalRoot)
+    const manifestStore = new SkillsManifestStore(dataDir)
+    await manifestStore.write({
+      version: 4,
+      revision: 0,
+      initializedAt: new Date().toISOString(),
+      enabledPlatforms: [],
+      lastScan: { scannedAt: new Date().toISOString(), fingerprint: 'system-readonly', platforms: [] },
+      skills: [systemRecord],
+      localSkills: [],
+      endpointBindings: [],
+    }, 0)
+
+    const detail = await inspectManagedSkillDetail({ manifestStore }, systemRecord.id)
+    expect(detail.tree.find((node) => node.name === 'SKILL.md')?.editable).toBe(false)
+
+    const doc = await readManagedSkillFile({ manifestStore }, systemRecord.id, 'SKILL.md')
+    expect(doc.editable).toBe(false)
+
+    await expect(createSkillFileUpdatePlan(
+      { manifestStore },
+      systemRecord.id,
+      'SKILL.md',
+      `${doc.content}\nUnauthorized edit`,
+      doc.contentHash,
+    )).rejects.toThrow('系统 Skill 受保护，不能在线编辑')
   })
 })

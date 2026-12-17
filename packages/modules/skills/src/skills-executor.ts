@@ -2,8 +2,14 @@ import { randomUUID } from 'node:crypto'
 import { cp, lstat, mkdir, readFile, readdir, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { stableHash, type RollbackResult, type UserConsent } from '@askx/core'
+import { safeMovePath } from '@askx/core/safe-fs'
 import { managedDirectoryLinkType } from '@askx/platform-adapters'
 import { installBuiltinSkillManager } from './builtin-skill-manager.js'
+import {
+  executeReversibleEndpointMoves,
+  resolveDefaultSuspendedPath,
+  rollbackReversibleEndpointMoves,
+} from './endpoint-link-manager.js'
 import type { SkillsManifestStore } from './manifest-store.js'
 import { detectSkillPlatforms, hashSkillDirectory, scanSkills } from './scanner.js'
 import {
@@ -18,23 +24,21 @@ import {
 import { askxSkillRegistrySchema, SkillManagerRegistryStore } from './skill-manager-registry.js'
 import { assertSkillsBatchPlan, assertSkillsPlanScope } from './skills-planner.js'
 import type {
-  ManagedPlatformBinding,
-  ManagedCustomLinkBinding,
+  EndpointBindingResult,
+  EndpointLinkMoveOperation,
+  ManagedEndpointBinding,
   ManagedLocalSkillRecord,
   ManagedSkillRecord,
-  CustomLinkBindingResult,
-  PlatformBindingResult,
   SkillBackupMove,
-  SkillBindPlatformOperation,
-  SkillBindCustomRootOperation,
+  SkillBindEndpointOperation,
   SkillDecision,
   SkillLocation,
   SkillPlanUnit,
   SkillTransactionResult,
   SkillsBatchPlan,
   SkillsBatchReceipt,
-  SkillsRollbackPlan,
   SkillsManifest,
+  SkillsRollbackPlan,
   SkillsScanReport,
 } from './skill-types.js'
 import { verifyCanonicalSkill, verifyManagedLink } from './skills-verifier.js'
@@ -53,20 +57,24 @@ export interface ApplySkillsPlanInput {
   manifestStore: SkillsManifestStore
 }
 
+/** 暂停/恢复类操作记录，供整批失败时统一补偿回滚。 */
+interface EndpointMoveTrack {
+  /** 原接入端绑定记录。 */
+  binding: ManagedEndpointBinding
+  /** 正向执行完成的原子移动操作。 */
+  moves: EndpointLinkMoveOperation[]
+}
+
 /** 根目录切换后的内部恢复信息。 */
 interface AppliedBatch {
-  /** 本次创建的平台根目录软链。 */
+  /** 本次新建的根目录软链路径。 */
   createdLinks: string[]
-  /** 被整体移动的平台根目录。 */
-  platformBackups: SkillBackupMove[]
-  /** 本批次恢复的既有平台绑定。 */
-  resumedBindings: ManagedPlatformBinding[]
-  /** 本批次停用的既有平台绑定。 */
-  suspendedBindings: ManagedPlatformBinding[]
-  /** 本批次恢复的既有自定义绑定。 */
-  resumedCustomBindings: ManagedCustomLinkBinding[]
-  /** 本批次停用的既有自定义绑定。 */
-  suspendedCustomBindings: ManagedCustomLinkBinding[]
+  /** 被整体备份的原根目录。 */
+  endpointBackups: SkillBackupMove[]
+  /** 本批次恢复的既往接入端移动记录。 */
+  resumedTracks: EndpointMoveTrack[]
+  /** 本批次暂停的既往接入端移动记录。 */
+  suspendedTracks: EndpointMoveTrack[]
   /** 原 AskX 统一目录备份。 */
   canonicalBackup?: SkillBackupMove
   /** 本次是否从空状态创建统一目录。 */
@@ -81,20 +89,42 @@ interface AppliedBatch {
   records: ManagedSkillRecord[]
   /** 应用后的本地专属记录。 */
   localRecords: ManagedLocalSkillRecord[]
-  /** 平台根目录执行结果。 */
-  platformResults: PlatformBindingResult[]
-  /** 自定义目录执行结果。 */
-  customLinkResults: CustomLinkBindingResult[]
+  /** 接入端根目录执行结果。 */
+  endpointResults: EndpointBindingResult[]
 }
 
-/** 持久化批次回执。 */
+/** 持久化批次回执（兼容读取旧版 platformBackups/resumedBindings 等字段）。 */
 interface StoredBatchReceipt {
   /** 对外回执。 */
-  receipt: SkillsBatchReceipt
+  receipt: SkillsBatchReceipt & {
+    platformResults?: Array<{
+      platform: string
+      path: string
+      target: string
+      status: 'applied' | 'failed' | 'rolled-back' | 'skipped'
+      backup?: SkillBackupMove
+      warnings: string[]
+    }>
+    customLinkResults?: Array<{
+      id: string
+      name: string
+      path: string
+      target: string
+      status: 'applied' | 'failed' | 'rolled-back' | 'skipped'
+      backup?: SkillBackupMove
+      warnings: string[]
+    }>
+  }
   /** 操作前 manifest。 */
   manifestBefore: SkillsManifest | null
   /** 根目录切换的内部恢复信息。 */
-  appliedBatch: AppliedBatch
+  appliedBatch: AppliedBatch & {
+    platformBackups?: SkillBackupMove[]
+    resumedBindings?: Array<{ platform: string; path: string; target: string; suspendedPath?: string; originalRootBackup?: SkillBackupMove }>
+    suspendedBindings?: Array<{ platform: string; path: string; target: string; suspendedPath?: string; originalRootBackup?: SkillBackupMove }>
+    resumedCustomBindings?: Array<{ id: string; path: string; target: string; suspendedPath?: string; originalRootBackup?: SkillBackupMove }>
+    suspendedCustomBindings?: Array<{ id: string; path: string; target: string; suspendedPath?: string; originalRootBackup?: SkillBackupMove }>
+  }
 }
 
 /** 创建一份只读的 Skills 批次回滚计划。 */
@@ -103,7 +133,7 @@ export async function createSkillsRollbackPlan(
   manifestStore: SkillsManifestStore,
   receiptId: string,
 ): Promise<SkillsRollbackPlan> {
-  const receipt = (await listSkillsReceipts(dataDir)).find(entry => entry.id === receiptId)
+  const receipt = (await listSkillsReceipts(dataDir)).find((entry) => entry.id === receiptId)
   if (!receipt) throw new Error(`找不到可回滚的 Skills 回执：${receiptId}`)
   const manifestRevision = (await manifestStore.read())?.revision ?? 0
   if (manifestRevision !== receipt.manifestRevision) throw new Error('Skills manifest 已在该事务后发生变化，不能直接回滚。')
@@ -171,10 +201,9 @@ function getCanonicalName(unit: SkillPlanUnit, source?: SkillLocation): string {
   return unit.decision.kind === 'rename-and-adopt' ? unit.decision.newName : source?.name ?? unit.skillName
 }
 
-/** 将一个路径安全移动到事务备份。 */
+/** 将一个路径安全移动到事务备份（支持跨卷 EXDEV 降级）。 */
 async function moveToBackup(path: string, backupPath: string): Promise<SkillBackupMove> {
-  await mkdir(dirname(backupPath), { recursive: true, mode: 0o700 })
-  await rename(path, backupPath)
+  await safeMovePath(path, backupPath)
   return { originalPath: path, backupPath }
 }
 
@@ -187,7 +216,7 @@ async function moveToBackup(path: string, backupPath: string): Promise<SkillBack
 async function copySkillIntoStaging(source: SkillLocation, target: string, allowReplace: boolean): Promise<void> {
   if (!source.contentHash || !source.metadata.valid || source.broken) throw new Error(`Skill ${source.name} 无法作为统一来源。`)
   if (await pathExists(target)) {
-    if (await hashSkillDirectory(target) === source.contentHash) return
+    if ((await hashSkillDirectory(target)) === source.contentHash) return
     if (!allowReplace) throw new Error(`统一目录中已经存在不同内容的 Skill：${source.name}`)
     await rm(target, { recursive: true })
   }
@@ -276,7 +305,7 @@ async function updateStagingRegistry(stagingRoot: string, records: ManagedSkillR
 }
 
 /**
- * 在不修改平台目录的前提下构建最终统一目录。
+ * 在不修改接入端目录的前提下构建最终统一目录。
  * @param plan 用户确认的完整计划。
  * @param report 执行前重新扫描结果。
  * @param dataDir AskX 数据目录。
@@ -364,30 +393,31 @@ async function buildCanonicalStaging(
   const previousLocalRecords = new Map((manifestBefore?.localSkills ?? []).map((record) => [record.name, record]))
   const records: ManagedSkillRecord[] = []
   const localRecords: ManagedLocalSkillRecord[] = []
+
   /** 将 staging 根目录转换为 manifest 记录。 */
   async function collectRecords(root: string, finalRoot: string, local: boolean): Promise<void> {
     const entries = await readdir(root, { withFileTypes: true })
     for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
-    if (entry.name.startsWith('.') || !entry.isDirectory()) continue
-    const path = join(root, entry.name)
-    const fingerprint = await fingerprintManagedSkill(path)
-    const manager = await inspectSkillManagerMetadata(path, fingerprint.businessContentHash)
-    const previousBySkillId = manager.metadata
-      ? [...(local ? previousLocalRecords : previousRecords).values()].find((record) => record.manager?.skillId === manager.metadata?.skill_id)
-      : undefined
-    const previous = (local ? previousLocalRecords : previousRecords).get(entry.name)
-    const baseRecord = {
-      id: previousBySkillId?.id ?? previous?.id ?? randomUUID(),
-      name: entry.name,
-      kind: entry.name === ASKX_SKILL_MANAGER_NAME ? 'system' : 'user',
-      canonicalPath: join(finalRoot, entry.name),
-      contentHash: fingerprint.contentHash,
-      businessContentHash: fingerprint.businessContentHash,
-      ...(manager.metadata ? { manager: summarizeManager(manager.metadata) } : {}),
-      updatedAt: new Date().toISOString(),
-    } satisfies ManagedSkillRecord
-    if (local) localRecords.push({ ...baseRecord, kind: 'user', localPath: baseRecord.canonicalPath })
-    else records.push(baseRecord)
+      if (entry.name.startsWith('.') || !entry.isDirectory()) continue
+      const path = join(root, entry.name)
+      const fingerprint = await fingerprintManagedSkill(path)
+      const manager = await inspectSkillManagerMetadata(path, fingerprint.businessContentHash)
+      const previousBySkillId = manager.metadata
+        ? [...(local ? previousLocalRecords : previousRecords).values()].find((record) => record.manager?.skillId === manager.metadata?.skill_id)
+        : undefined
+      const previous = (local ? previousLocalRecords : previousRecords).get(entry.name)
+      const baseRecord = {
+        id: previousBySkillId?.id ?? previous?.id ?? randomUUID(),
+        name: entry.name,
+        kind: entry.name === ASKX_SKILL_MANAGER_NAME ? 'system' : 'user',
+        canonicalPath: join(finalRoot, entry.name),
+        contentHash: fingerprint.contentHash,
+        businessContentHash: fingerprint.businessContentHash,
+        ...(manager.metadata ? { manager: summarizeManager(manager.metadata) } : {}),
+        updatedAt: new Date().toISOString(),
+      } satisfies ManagedSkillRecord
+      if (local) localRecords.push({ ...baseRecord, kind: 'user', localPath: baseRecord.canonicalPath })
+      else records.push(baseRecord)
     }
   }
   await collectRecords(stagingRoot, canonicalRoot, false)
@@ -397,225 +427,59 @@ async function buildCanonicalStaging(
   return { stagingRoot, localStagingRoot, results, records, localRecords }
 }
 
-/**
- * 将平台 Skills 根目录整体切换为统一目录软链。
- * @param plan 已确认计划。
- * @param stagingRoot 已完成校验的临时统一目录。
- * @param records 最终 Skill 记录。
- * @param dataDir AskX 数据目录。
- * @returns 可用于回滚和写入 Manifest 的批次状态。
- */
-async function switchPlatformRoots(
-  plan: SkillsBatchPlan,
-  stagingRoot: string,
-  localStagingRoot: string,
-  records: ManagedSkillRecord[],
-  localRecords: ManagedLocalSkillRecord[],
-  dataDir: string,
-  previousBindings: ManagedPlatformBinding[],
-  previousCustomBindings: ManagedCustomLinkBinding[],
-): Promise<AppliedBatch> {
-  const canonicalRoot = join(dataDir, 'skills')
-  const localRoot = join(dataDir, 'local-skills')
-  const applied: AppliedBatch = {
-    createdLinks: [],
-    platformBackups: [],
-    resumedBindings: [],
-    suspendedBindings: [],
-    resumedCustomBindings: [],
-    suspendedCustomBindings: [],
-    createdCanonical: !await pathExists(canonicalRoot),
-    createdLocal: !await pathExists(localRoot),
-    localApplied: false,
-    records,
-    localRecords,
-    platformResults: [],
-    customLinkResults: [],
-  }
-  try {
-    if (await pathExists(canonicalRoot)) {
-      applied.canonicalBackup = await moveToBackup(canonicalRoot, join(dataDir, 'backups', 'skills', plan.id, 'askx-root.bak'))
-    }
-    await rename(stagingRoot, canonicalRoot)
-    if (await pathExists(localRoot)) {
-      applied.localBackup = await moveToBackup(localRoot, join(dataDir, 'backups', 'skills', plan.id, 'askx-local-root.bak'))
-    }
-    await rename(localStagingRoot, localRoot)
-    applied.localApplied = true
-
-    for (const operation of plan.platformOperations) {
-      const previousBinding = previousBindings.find((binding) => binding.platform === operation.platform)
-      const { result, createdLink, backup, resumedBinding } = await applyPlatformRoot(operation, dataDir, plan.id, previousBinding)
-      applied.platformResults.push(result)
-      if (createdLink) applied.createdLinks.push(createdLink)
-      if (backup) applied.platformBackups.push(backup)
-      if (resumedBinding) applied.resumedBindings.push(resumedBinding)
-      if (operation.action === 'suspend' && previousBinding) applied.suspendedBindings.push(previousBinding)
-    }
-    for (const operation of plan.customLinkOperations) {
-      const previousBinding = previousCustomBindings.find((binding) => binding.id === operation.id)
-      const { result, createdLink, backup } = await applyCustomLinkRoot(operation, dataDir, plan.id, previousBinding)
-      applied.customLinkResults.push(result)
-      if (createdLink) applied.createdLinks.push(createdLink)
-      if (backup) applied.platformBackups.push(backup)
-      if (operation.action === 'resume' && previousBinding) applied.resumedCustomBindings.push(previousBinding)
-      if (operation.action === 'suspend' && previousBinding) applied.suspendedCustomBindings.push(previousBinding)
-    }
-    for (const record of records) await verifyCanonicalSkill(record.canonicalPath, record.contentHash)
-    for (const record of localRecords) await verifyCanonicalSkill(record.localPath, record.contentHash)
-    return applied
-  } catch (error) {
-    await rollbackAppliedBatch(applied, canonicalRoot)
-    throw error
-  }
-}
-
-/** 单个平台根目录成功切换后需要纳入批次恢复的信息。 */
-interface AppliedPlatformRoot {
-  /** 平台接入结果。 */
-  result: PlatformBindingResult
+/** 单个接入端根目录成功切换后需要纳入批次恢复的信息。 */
+interface AppliedEndpointRoot {
+  /** 接入端执行结果。 */
+  result: EndpointBindingResult
   /** 本次新建的根目录软链。 */
   createdLink?: string
-  /** 接入前的平台根目录备份。 */
+  /** 接入前的原根目录备份。 */
   backup?: SkillBackupMove
-  /** 本次从停用状态恢复的原绑定。 */
-  resumedBinding?: ManagedPlatformBinding
+  /** 本次完成的可逆恢复移动记录。 */
+  resumedTrack?: EndpointMoveTrack
+  /** 本次完成的可逆暂停移动记录。 */
+  suspendedTrack?: EndpointMoveTrack
 }
 
-/**
- * 恢复一个失败平台在当前子事务中产生的修改。
- * @param operation 平台根目录绑定操作。
- * @param createdLink 本次是否已经创建软链。
- * @param backup 本次是否已经移动原平台目录。
- */
-async function rollbackPlatformRoot(
-  operation: SkillBindPlatformOperation | SkillBindCustomRootOperation,
+/** 恢复一个失败接入端在当前子事务中产生的绑定创建或备份移动。 */
+async function rollbackFailedEndpointBind(
+  operation: SkillBindEndpointOperation,
   createdLink: boolean,
   backup?: SkillBackupMove,
 ): Promise<void> {
   if (createdLink && await pathExists(operation.path)) {
     const stat = await lstat(operation.path)
-    if (!stat.isSymbolicLink()) throw new Error(`平台回滚被阻止，目标已变为真实目录：${operation.path}`)
+    if (!stat.isSymbolicLink()) throw new Error(`接入端回滚被阻止，目标已变为真实目录：${operation.path}`)
     try {
       await verifyManagedLink(operation.path, operation.target)
     } catch {
-      throw new Error(`平台回滚被阻止，软链目标已经变化：${operation.path}`)
+      throw new Error(`接入端回滚被阻止，软链目标已经变化：${operation.path}`)
     }
     await rm(operation.path)
   }
   if (!backup || !await pathExists(backup.backupPath)) return
-  if (await pathExists(backup.originalPath)) throw new Error(`平台回滚目标已被占用：${backup.originalPath}`)
-  await rename(backup.backupPath, backup.originalPath)
-}
-
-/** 单个自定义目录成功切换后需要纳入批次恢复的信息。 */
-interface AppliedCustomLinkRoot {
-  /** 自定义目录接入结果。 */
-  result: CustomLinkBindingResult
-  /** 本次新建的根目录软链。 */
-  createdLink?: string
-  /** 接入前的目录备份。 */
-  backup?: SkillBackupMove
+  if (await pathExists(backup.originalPath)) throw new Error(`接入端回滚目标已被占用：${backup.originalPath}`)
+  await safeMovePath(backup.backupPath, backup.originalPath)
 }
 
 /**
- * 独立接入一个自定义使用目录；失败只恢复当前目录并返回失败结果。
- * @param operation 自定义目录绑定操作。
+ * 独立接入或切换单个接入端根目录；失败时完整逆序回滚并标记当前平台失败，不阻塞其余平台。
+ * @param operation 接入端绑定操作。
  * @param dataDir AskX 数据目录。
  * @param transactionId 批次事务标识。
- * @returns 当前目录结果及成功操作的恢复信息。
+ * @param previousBinding 已有绑定记录。
+ * @returns 当前接入端执行结果与恢复记录。
  */
-async function applyCustomLinkRoot(
-  operation: SkillBindCustomRootOperation,
+async function applyEndpointRoot(
+  operation: SkillBindEndpointOperation,
   dataDir: string,
   transactionId: string,
-  previousBinding?: ManagedCustomLinkBinding,
-): Promise<AppliedCustomLinkRoot> {
-  const result: CustomLinkBindingResult = {
-    id: operation.id,
-    name: operation.name,
-    path: operation.path,
-    target: operation.target,
-    status: 'applied',
-    warnings: [],
-  }
-  let backup: SkillBackupMove | undefined
-  let createdLink = false
-  try {
-    if (operation.action === 'skip') {
-      if (!previousBinding || previousBinding.suspendedAt) throw new Error(`自定义目录 ${operation.path} 的已绑定状态已经变化。`)
-      await verifyManagedLink(operation.path, operation.target)
-      result.status = 'skipped'
-      return { result }
-    }
-    if (operation.action === 'suspend') {
-      if (!previousBinding || previousBinding.suspendedAt) throw new Error(`自定义目录 ${operation.path} 的已绑定状态已经变化。`)
-      await verifyManagedLink(operation.path, operation.target)
-      const suspendedPath = previousBinding.suspendedPath ?? join(dirname(operation.path), `.askx-${operation.id}-skills-link`)
-      if (await pathExists(suspendedPath)) throw new Error(`自定义软链隐藏路径已被占用：${suspendedPath}`)
-      await rename(operation.path, suspendedPath)
-      if (previousBinding.originalRootBackup && await pathExists(previousBinding.originalRootBackup.backupPath)) {
-        await rename(previousBinding.originalRootBackup.backupPath, operation.path)
-      }
-      return { result }
-    }
-    if (operation.action === 'resume') {
-      if (!previousBinding?.suspendedAt || !previousBinding.suspendedPath) throw new Error(`自定义目录 ${operation.path} 的停用状态已经变化。`)
-      if (previousBinding.originalRootBackup && await pathExists(operation.path)) {
-        await rename(operation.path, previousBinding.originalRootBackup.backupPath)
-      } else if (await pathExists(operation.path)) throw new Error(`自定义目录在停用期间已被占用：${operation.path}`)
-      await rename(previousBinding.suspendedPath, operation.path)
-      await verifyManagedLink(operation.path, operation.target)
-      return { result }
-    }
-    if (await pathExists(operation.path)) {
-      const stat = await lstat(operation.path)
-      if (stat.isSymbolicLink()) {
-        try {
-          await verifyManagedLink(operation.path, operation.target)
-          return { result }
-        } catch {
-          // 目标不一致时按普通目录进入备份和重新接入流程。
-        }
-      }
-      backup = await moveToBackup(
-        operation.path,
-        join(dataDir, 'backups', 'skills', transactionId, 'custom', operation.id, 'skills-root.bak'),
-      )
-      result.backup = backup
-    }
-    await mkdir(dirname(operation.path), { recursive: true, mode: 0o700 })
-    await symlink(operation.target, operation.path, managedDirectoryLinkType())
-    createdLink = true
-    await verifyManagedLink(operation.path, operation.target)
-    return { result, createdLink: operation.path, ...(backup ? { backup } : {}) }
-  } catch (error) {
-    result.status = 'failed'
-    result.warnings.push((error as Error).message)
-    try {
-      await rollbackPlatformRoot(operation, createdLink, backup)
-    } catch (rollbackError) {
-      throw new Error(`自定义目录 ${operation.path} 接入失败且无法安全恢复：${(rollbackError as Error).message}`, { cause: error })
-    }
-    return { result }
-  }
-}
-
-/**
- * 独立接入一个平台根目录；失败只恢复当前平台并返回失败结果。
- * @param operation 平台根目录绑定操作。
- * @param dataDir AskX 数据目录。
- * @param transactionId 批次事务标识。
- * @returns 当前平台结果及成功操作的恢复信息。
- */
-async function applyPlatformRoot(
-  operation: SkillBindPlatformOperation,
-  dataDir: string,
-  transactionId: string,
-  previousBinding?: ManagedPlatformBinding,
-): Promise<AppliedPlatformRoot> {
-  const result: PlatformBindingResult = {
+  previousBinding?: ManagedEndpointBinding,
+): Promise<AppliedEndpointRoot> {
+  const result: EndpointBindingResult = {
     platform: operation.platform,
+    source: operation.source,
+    name: operation.name,
     path: operation.path,
     target: operation.target,
     status: 'applied',
@@ -633,6 +497,7 @@ async function applyPlatformRoot(
       result.warnings.push(`保留现有外部软链：${operation.path} -> ${currentTarget}`)
       return { result }
     }
+
     if (operation.action === 'takeover' && previousBinding?.suspendedAt) {
       if (!previousBinding.suspendedPath) throw new Error(`平台 ${operation.platform} 缺少停用软链路径。`)
       await verifyManagedLink(previousBinding.suspendedPath, operation.target)
@@ -645,63 +510,71 @@ async function applyPlatformRoot(
         previousBinding.originalRootBackup?.backupPath ?? join(dataDir, 'backups', 'skills', transactionId, operation.platform, 'skills-root.bak'),
       )
       result.backup = backup
+      const moveOp: EndpointLinkMoveOperation[] = [
+        { kind: 'move-path', role: 'managed-link', source: previousBinding.suspendedPath, target: operation.path },
+      ]
       try {
-        await rename(previousBinding.suspendedPath, operation.path)
+        await executeReversibleEndpointMoves(moveOp, operation.target)
         await verifyManagedLink(operation.path, operation.target)
       } catch (error) {
-        if (await pathExists(operation.path)) await rename(operation.path, previousBinding.suspendedPath)
-        if (await pathExists(backup.backupPath) && !await pathExists(operation.path)) await rename(backup.backupPath, operation.path)
+        if (await pathExists(backup.backupPath) && !await pathExists(operation.path)) {
+          await safeMovePath(backup.backupPath, operation.path)
+        }
         throw error
       }
-      return { result, backup, resumedBinding: previousBinding }
+      return { result, backup, resumedTrack: { binding: previousBinding, moves: moveOp } }
     }
+
     if (operation.action === 'suspend') {
       if (!previousBinding || previousBinding.suspendedAt) throw new Error(`平台 ${operation.platform} 的已绑定状态已经变化。`)
-      await verifyManagedLink(operation.path, operation.target)
-      const suspendedPath = previousBinding.suspendedPath ?? join(dirname(operation.path), `.askx-${operation.platform}-skills-link`)
-      if (await pathExists(suspendedPath)) throw new Error(`平台软链隐藏路径已被占用：${suspendedPath}`)
-      await rename(operation.path, suspendedPath)
-      if (previousBinding.originalRootBackup && await pathExists(previousBinding.originalRootBackup.backupPath)) {
-        await rename(previousBinding.originalRootBackup.backupPath, operation.path)
+      const suspendedPath = previousBinding.suspendedPath ?? resolveDefaultSuspendedPath(previousBinding.platform, previousBinding.path)
+      const moves: EndpointLinkMoveOperation[] = [
+        { kind: 'move-path', role: 'managed-link', source: operation.path, target: suspendedPath },
+      ]
+      if (previousBinding.originalRootBackup) {
+        moves.push({
+          kind: 'move-path',
+          role: 'original-root',
+          source: previousBinding.originalRootBackup.backupPath,
+          target: previousBinding.originalRootBackup.originalPath,
+        })
       }
-      return { result }
+      await executeReversibleEndpointMoves(moves, operation.target)
+      return { result, suspendedTrack: { binding: previousBinding, moves } }
     }
+
     if (operation.action === 'skip') {
       if (!previousBinding || previousBinding.suspendedAt) throw new Error(`平台 ${operation.platform} 的已绑定状态已经变化。`)
       await verifyManagedLink(operation.path, operation.target)
       result.status = 'skipped'
       return { result }
     }
+
     if (operation.action === 'resume') {
-      if (!previousBinding?.suspendedAt || !previousBinding.suspendedPath) throw new Error(`平台 ${operation.platform} 的停用状态已经变化。`)
-      await verifyManagedLink(previousBinding.suspendedPath, operation.target)
+      if (!previousBinding?.suspendedAt || !previousBinding.suspendedPath) {
+        throw new Error(`平台 ${operation.platform} 的停用状态已经变化。`)
+      }
+      const moves: EndpointLinkMoveOperation[] = []
       if (previousBinding.originalRootBackup) {
-        if (!await pathExists(operation.path)) throw new Error(`平台原目录不存在：${operation.path}`)
-        if (await pathExists(previousBinding.originalRootBackup.backupPath)) throw new Error(`平台原目录备份位置已被占用：${previousBinding.originalRootBackup.backupPath}`)
-        await mkdir(dirname(previousBinding.originalRootBackup.backupPath), { recursive: true, mode: 0o700 })
-        await rename(operation.path, previousBinding.originalRootBackup.backupPath)
-      } else if (await pathExists(operation.path)) {
-        throw new Error(`平台 Skills 路径在停用期间已被占用：${operation.path}`)
+        moves.push({
+          kind: 'move-path',
+          role: 'original-root',
+          source: previousBinding.originalRootBackup.originalPath,
+          target: previousBinding.originalRootBackup.backupPath,
+        })
       }
-      try {
-        await rename(previousBinding.suspendedPath, operation.path)
-        await verifyManagedLink(operation.path, operation.target)
-      } catch (error) {
-        if (await pathExists(operation.path)) {
-          try {
-            await verifyManagedLink(operation.path, operation.target)
-            if (!await pathExists(previousBinding.suspendedPath)) await rename(operation.path, previousBinding.suspendedPath)
-          } catch {
-            // 非受管占用项保留原位，交由错误回执提示人工处理。
-          }
-        }
-        if (previousBinding.originalRootBackup && await pathExists(previousBinding.originalRootBackup.backupPath) && !await pathExists(operation.path)) {
-          await rename(previousBinding.originalRootBackup.backupPath, operation.path)
-        }
-        throw error
-      }
-      return { result, resumedBinding: previousBinding }
+      moves.push({
+        kind: 'move-path',
+        role: 'managed-link',
+        source: previousBinding.suspendedPath,
+        target: operation.path,
+      })
+      await executeReversibleEndpointMoves(moves, operation.target)
+      await verifyManagedLink(operation.path, operation.target)
+      return { result, resumedTrack: { binding: previousBinding, moves } }
     }
+
+    // action === 'bind' 或对无历史记录外部软链执行 'takeover'
     let existingStat
     try {
       existingStat = await lstat(operation.path)
@@ -709,8 +582,7 @@ async function applyPlatformRoot(
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
     if (existingStat) {
-      const stat = existingStat
-      if (stat.isSymbolicLink()) {
+      if (existingStat.isSymbolicLink()) {
         if (operation.action !== 'takeover') throw new Error(`平台 ${operation.platform} 已存在外部软链，必须明确授权接管后才能变更。`)
         const currentTarget = resolve(dirname(operation.path), await readlink(operation.path))
         if (currentTarget !== operation.externalLinkTarget) throw new Error(`平台 ${operation.platform} 的外部软链目标已经变化。`)
@@ -730,45 +602,109 @@ async function applyPlatformRoot(
     result.status = 'failed'
     result.warnings.push((error as Error).message)
     try {
-      await rollbackPlatformRoot(operation, createdLink, backup)
+      await rollbackFailedEndpointBind(operation, createdLink, backup)
     } catch (rollbackError) {
-      throw new Error(`平台 ${operation.platform} 接入失败且无法安全恢复：${(rollbackError as Error).message}`, { cause: error })
+      throw new Error(`接入端 ${operation.platform} 切换失败且无法安全恢复：${(rollbackError as Error).message}`, { cause: error })
     }
     return { result }
   }
 }
 
 /**
- * 回滚平台根目录和 AskX 统一目录切换。
- * @param applied 已发生的批次副作用。
- * @param canonicalRoot AskX 统一目录路径。
+ * 将统一源与全部接入端根目录切换为新状态；任一步异常立即整体回滚。
  */
-async function rollbackAppliedBatch(applied: AppliedBatch, canonicalRoot: string): Promise<void> {
-  for (const binding of [...applied.suspendedCustomBindings].reverse()) {
-    const suspendedPath = binding.suspendedPath ?? join(dirname(binding.path), `.askx-${binding.id}-skills-link`)
-    if (binding.originalRootBackup && await pathExists(binding.path)) await rename(binding.path, binding.originalRootBackup.backupPath)
-    await rename(suspendedPath, binding.path)
+async function switchEndpointRoots(
+  plan: SkillsBatchPlan,
+  stagingRoot: string,
+  localStagingRoot: string,
+  records: ManagedSkillRecord[],
+  localRecords: ManagedLocalSkillRecord[],
+  dataDir: string,
+  previousBindings: ManagedEndpointBinding[],
+): Promise<AppliedBatch> {
+  const canonicalRoot = join(dataDir, 'skills')
+  const localRoot = join(dataDir, 'local-skills')
+  const applied: AppliedBatch = {
+    createdLinks: [],
+    endpointBackups: [],
+    resumedTracks: [],
+    suspendedTracks: [],
+    createdCanonical: !await pathExists(canonicalRoot),
+    createdLocal: !await pathExists(localRoot),
+    localApplied: false,
+    records,
+    localRecords,
+    endpointResults: [],
   }
-  for (const binding of [...applied.suspendedBindings].reverse()) {
-    const suspendedPath = binding.suspendedPath ?? join(dirname(binding.path), `.askx-${binding.platform}-skills-link`)
-    if (binding.originalRootBackup && await pathExists(binding.path)) await rename(binding.path, binding.originalRootBackup.backupPath)
-    await rename(suspendedPath, binding.path)
+  try {
+    if (await pathExists(canonicalRoot)) {
+      applied.canonicalBackup = await moveToBackup(canonicalRoot, join(dataDir, 'backups', 'skills', plan.id, 'askx-root.bak'))
+    }
+    await rename(stagingRoot, canonicalRoot)
+    if (await pathExists(localRoot)) {
+      applied.localBackup = await moveToBackup(localRoot, join(dataDir, 'backups', 'skills', plan.id, 'askx-local-root.bak'))
+    }
+    await rename(localStagingRoot, localRoot)
+    applied.localApplied = true
+
+    for (const operation of plan.endpointOperations) {
+      const previousBinding = previousBindings.find((binding) => binding.platform === operation.platform)
+      const outcome = await applyEndpointRoot(operation, dataDir, plan.id, previousBinding)
+      applied.endpointResults.push(outcome.result)
+      if (outcome.createdLink) applied.createdLinks.push(outcome.createdLink)
+      if (outcome.backup) applied.endpointBackups.push(outcome.backup)
+      if (outcome.resumedTrack) applied.resumedTracks.push(outcome.resumedTrack)
+      if (outcome.suspendedTrack) applied.suspendedTracks.push(outcome.suspendedTrack)
+    }
+
+    for (const record of records) await verifyCanonicalSkill(record.canonicalPath, record.contentHash)
+    for (const record of localRecords) await verifyCanonicalSkill(record.localPath, record.contentHash)
+    return applied
+  } catch (error) {
+    await rollbackAppliedBatch(applied, canonicalRoot)
+    throw error
   }
-  for (const binding of [...(applied.resumedBindings ?? [])].reverse()) {
-    if (!binding.suspendedPath) throw new Error(`平台恢复回滚缺少隐藏软链路径：${binding.platform}`)
+}
+
+/**
+ * 逆序回滚整个批次的接入端根目录和 AskX 统一源切换（支持兼容回滚旧版持久化回执）。
+ */
+async function rollbackAppliedBatch(
+  applied: StoredBatchReceipt['appliedBatch'],
+  canonicalRoot: string,
+): Promise<void> {
+  for (const track of [...(applied.suspendedTracks ?? [])].reverse()) {
+    await rollbackReversibleEndpointMoves(track.moves, track.binding.target)
+  }
+  for (const track of [...(applied.resumedTracks ?? [])].reverse()) {
+    await rollbackReversibleEndpointMoves(track.moves, track.binding.target)
+  }
+  // 兼容旧版 v3 持久化事务回执中的恢复/暂停字段。
+  for (const binding of [...(applied.suspendedCustomBindings ?? [])].reverse()) {
+    const suspendedPath = binding.suspendedPath ?? join(dirname(binding.path), `.askx-custom-${binding.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 16)}-skills-link`)
+    if (binding.originalRootBackup && await pathExists(binding.path)) {
+      await safeMovePath(binding.path, binding.originalRootBackup.backupPath)
+    }
+    await safeMovePath(suspendedPath, binding.path)
+  }
+  for (const binding of [...(applied.suspendedBindings ?? [])].reverse()) {
+    const suspendedPath = binding.suspendedPath ?? resolveDefaultSuspendedPath(binding.platform, binding.path)
+    if (binding.originalRootBackup && await pathExists(binding.path)) {
+      await safeMovePath(binding.path, binding.originalRootBackup.backupPath)
+    }
+    await safeMovePath(suspendedPath, binding.path)
+  }
+  for (const binding of [...(applied.resumedBindings ?? []), ...(applied.resumedCustomBindings ?? [])].reverse()) {
+    if (!binding.suspendedPath) throw new Error(`接入端恢复回滚缺少隐藏软链路径：${binding.path}`)
     await verifyManagedLink(binding.path, binding.target)
-    if (await pathExists(binding.suspendedPath)) throw new Error(`平台恢复回滚目标已被占用：${binding.suspendedPath}`)
-    await rename(binding.path, binding.suspendedPath)
+    if (await pathExists(binding.suspendedPath)) throw new Error(`接入端恢复回滚目标已被占用：${binding.suspendedPath}`)
+    await safeMovePath(binding.path, binding.suspendedPath)
     if (binding.originalRootBackup && await pathExists(binding.originalRootBackup.backupPath)) {
-      if (await pathExists(binding.originalRootBackup.originalPath)) throw new Error(`平台原目录恢复目标已被占用：${binding.originalRootBackup.originalPath}`)
-      await rename(binding.originalRootBackup.backupPath, binding.originalRootBackup.originalPath)
+      if (await pathExists(binding.originalRootBackup.originalPath)) throw new Error(`原目录恢复目标已被占用：${binding.originalRootBackup.originalPath}`)
+      await safeMovePath(binding.originalRootBackup.backupPath, binding.originalRootBackup.originalPath)
     }
   }
-  for (const binding of [...applied.resumedCustomBindings].reverse()) {
-    if (!binding.suspendedPath) throw new Error(`自定义目录恢复回滚缺少隐藏软链路径：${binding.path}`)
-    await rename(binding.path, binding.suspendedPath)
-    if (binding.originalRootBackup && await pathExists(binding.originalRootBackup.backupPath)) await rename(binding.originalRootBackup.backupPath, binding.path)
-  }
+
   for (const linkPath of [...applied.createdLinks].reverse()) {
     if (!await pathExists(linkPath)) continue
     const stat = await lstat(linkPath)
@@ -780,29 +716,29 @@ async function rollbackAppliedBatch(applied: AppliedBatch, canonicalRoot: string
     }
     await rm(linkPath)
   }
-  for (const backup of [...applied.platformBackups].reverse()) {
+
+  const allBackups = [...(applied.endpointBackups ?? []), ...(applied.platformBackups ?? [])]
+  for (const backup of [...allBackups].reverse()) {
     if (await pathExists(backup.originalPath)) throw new Error(`回滚目标已被占用：${backup.originalPath}`)
-    if (await pathExists(backup.backupPath)) await rename(backup.backupPath, backup.originalPath)
+    if (await pathExists(backup.backupPath)) await safeMovePath(backup.backupPath, backup.originalPath)
   }
+
   if (await pathExists(canonicalRoot)) await rm(canonicalRoot, { recursive: true })
   if (applied.canonicalBackup && await pathExists(applied.canonicalBackup.backupPath)) {
-    await rename(applied.canonicalBackup.backupPath, applied.canonicalBackup.originalPath)
+    await safeMovePath(applied.canonicalBackup.backupPath, applied.canonicalBackup.originalPath)
   }
   const localRoot = join(dirname(canonicalRoot), 'local-skills')
   if (applied.localApplied && await pathExists(localRoot)) await rm(localRoot, { recursive: true })
   if (applied.localBackup && await pathExists(applied.localBackup.backupPath)) {
-    await rename(applied.localBackup.backupPath, applied.localBackup.originalPath)
+    await safeMovePath(applied.localBackup.backupPath, applied.localBackup.originalPath)
   }
 }
 
-/**
- * 验证回执对应的根目录状态仍可安全恢复。
- * @param applied 已完成的批次状态。
- * @param canonicalRoot AskX 统一目录路径。
- */
-async function assertRollbackSafe(applied: AppliedBatch, canonicalRoot: string): Promise<void> {
+/** 验证回执对应的根目录状态仍可安全恢复。 */
+async function assertRollbackSafe(applied: StoredBatchReceipt['appliedBatch'], canonicalRoot: string): Promise<void> {
   for (const linkPath of applied.createdLinks) await verifyManagedLink(linkPath, canonicalRoot)
-  for (const backup of applied.platformBackups) {
+  const allBackups = [...(applied.endpointBackups ?? []), ...(applied.platformBackups ?? [])]
+  for (const backup of allBackups) {
     if (!await pathExists(backup.backupPath)) throw new Error(`恢复被阻止，平台目录备份已经丢失：${backup.backupPath}`)
   }
   if (applied.canonicalBackup && !await pathExists(applied.canonicalBackup.backupPath)) {
@@ -827,24 +763,26 @@ async function assertRollbackSafe(applied: AppliedBatch, canonicalRoot: string):
   }
 }
 
-/**
- * 将平台执行结果转换为 Manifest 根目录绑定。
- * @param results 平台根目录执行结果。
- * @param previousBindings 其他批次已经登记的平台根目录绑定。
- * @returns 已成功接入的平台绑定。
- */
-function createPlatformBindings(
-  results: PlatformBindingResult[],
-  previousBindings: ManagedPlatformBinding[],
-  operations: SkillBindPlatformOperation[],
-): ManagedPlatformBinding[] {
+/** 将本批次接入端执行结果转换为最新 Manifest 绑定列表。 */
+function createEndpointBindings(
+  results: EndpointBindingResult[],
+  previousBindings: ManagedEndpointBinding[],
+  operations: SkillBindEndpointOperation[],
+): ManagedEndpointBinding[] {
   const updatedAt = new Date().toISOString()
   const bindings = new Map(previousBindings.map((binding) => [binding.platform, binding]))
   for (const result of results) {
     const operation = operations.find((entry) => entry.platform === result.platform)
     if (operation?.action === 'suspend' && result.status === 'applied') {
       const previous = bindings.get(result.platform)
-      if (previous) bindings.set(result.platform, { ...previous, updatedAt, suspendedAt: updatedAt, suspendedPath: previous.suspendedPath ?? join(dirname(previous.path), `.askx-${previous.platform}-skills-link`) })
+      if (previous) {
+        bindings.set(result.platform, {
+          ...previous,
+          updatedAt,
+          suspendedAt: updatedAt,
+          suspendedPath: previous.suspendedPath ?? resolveDefaultSuspendedPath(previous.platform, previous.path),
+        })
+      }
       continue
     }
     if (result.status === 'applied') {
@@ -852,6 +790,8 @@ function createPlatformBindings(
       const previous = bindings.get(result.platform)
       bindings.set(result.platform, {
         platform: result.platform,
+        source: result.source,
+        name: result.name,
         path: result.path,
         target: result.target,
         updatedAt,
@@ -862,42 +802,6 @@ function createPlatformBindings(
     }
   }
   return [...bindings.values()].sort((left, right) => left.platform.localeCompare(right.platform))
-}
-
-/**
- * 将自定义目录执行结果转换为 Manifest 绑定。
- * @param results 自定义目录执行结果。
- * @param previousBindings 其他批次已经登记的自定义目录绑定。
- * @returns 已成功接入的自定义目录绑定。
- */
-function createCustomLinkBindings(
-  results: CustomLinkBindingResult[],
-  previousBindings: ManagedCustomLinkBinding[],
-  operations: SkillBindCustomRootOperation[],
-): ManagedCustomLinkBinding[] {
-  const updatedAt = new Date().toISOString()
-  const bindings = new Map(previousBindings.map((binding) => [binding.id, binding]))
-  for (const result of results) {
-    const operation = operations.find((entry) => entry.id === result.id)
-    if (operation?.action === 'suspend' && result.status === 'applied') {
-      const previous = bindings.get(result.id)
-      if (previous) bindings.set(result.id, { ...previous, updatedAt, suspendedAt: updatedAt, suspendedPath: previous.suspendedPath ?? join(dirname(previous.path), `.askx-${previous.id}-skills-link`) })
-      continue
-    }
-    if (result.status !== 'applied') continue
-    const previous = bindings.get(result.id)
-    bindings.set(result.id, {
-      id: result.id,
-      name: result.name,
-      path: result.path,
-      target: result.target,
-      updatedAt,
-      ...(result.backup || previous?.originalRootBackup
-        ? { originalRootBackup: result.backup ?? previous?.originalRootBackup }
-        : {}),
-    })
-  }
-  return [...bindings.values()].sort((left, right) => left.path.localeCompare(right.path))
 }
 
 /**
@@ -912,37 +816,41 @@ export async function applySkillsBatchPlan(input: ApplySkillsPlanInput): Promise
   if ((manifestBefore?.revision ?? 0) !== input.plan.manifestRevision) throw new Error('Skills manifest 已经变化，请重新扫描。')
   const registry = await new SkillManagerRegistryStore(input.dataDir).read()
   if ((registry?.revision ?? 0) !== input.plan.registryRevision) throw new Error('Skill registry 已经变化，请重新扫描。')
-  const report = await scanSkills(input.homeDir, input.dataDir, input.plan.platforms, input.plan.customRoots)
+  const report = await scanSkills(input.homeDir, input.dataDir, input.plan.platforms)
   if (report.fingerprint !== input.plan.detectionFingerprint) throw new Error('本地 Skill 已经变化，请重新扫描。')
-  assertSkillsPlanScope(input.plan, report, input.dataDir, await detectSkillPlatforms(input.homeDir))
+  assertSkillsPlanScope(input.plan, report, input.dataDir, await detectSkillPlatforms(input.homeDir, input.dataDir))
 
   const journalPath = join(input.dataDir, 'transactions', `${input.plan.id}.json`)
   await writeInternalJson(journalPath, { status: 'applying', plan: input.plan, startedAt: new Date().toISOString() })
   const { stagingRoot, localStagingRoot, results, records, localRecords } = await buildCanonicalStaging(input.plan, report, input.dataDir, manifestBefore)
-  const appliedBatch = await switchPlatformRoots(input.plan, stagingRoot, localStagingRoot, records, localRecords, input.dataDir, manifestBefore?.platformBindings ?? [], manifestBefore?.customLinkBindings ?? [])
+  const appliedBatch = await switchEndpointRoots(
+    input.plan,
+    stagingRoot,
+    localStagingRoot,
+    records,
+    localRecords,
+    input.dataDir,
+    manifestBefore?.endpointBindings ?? [],
+  )
   const now = new Date().toISOString()
   let manifestRevision = input.plan.manifestRevision
   try {
-    /** connect 计划保存用户本次确认的完整扫描来源列表；sync 不修改来源设置。 */
-    const linkedCustomPaths = new Set(input.plan.customLinkOperations.map((operation) => operation.path))
-    const scannedCustomRoots = report.customRoots.filter((root) => !linkedCustomPaths.has(root.path))
-    const persistedCustomRoots = input.plan.configurationStrategy === 'replace'
-      ? scannedCustomRoots
+    const enabledPlatforms = input.plan.configurationStrategy === 'replace'
+      ? [...report.platforms]
       : input.plan.configurationStrategy === 'merge'
-        ? [...new Map([...(manifestBefore?.customRoots ?? []), ...scannedCustomRoots].map((root) => [root.path, root])).values()].sort((left, right) => left.path.localeCompare(right.path))
-        : manifestBefore?.customRoots ?? []
+        ? [...new Set([...(manifestBefore?.enabledPlatforms ?? []), ...report.platforms])]
+        : manifestBefore?.enabledPlatforms ?? []
     const saved = await input.manifestStore.write({
-      version: 3,
+      version: 4,
       revision: input.plan.manifestRevision,
       initializedAt: manifestBefore?.initializedAt ?? now,
+      enabledPlatforms,
       lastScan: input.plan.configurationStrategy === 'preserve' && manifestBefore?.lastScan
         ? manifestBefore.lastScan
         : { scannedAt: report.scannedAt, fingerprint: report.fingerprint, platforms: report.platforms },
       skills: records,
       localSkills: localRecords,
-      customRoots: persistedCustomRoots,
-      platformBindings: createPlatformBindings(appliedBatch.platformResults, manifestBefore?.platformBindings ?? [], input.plan.platformOperations),
-      customLinkBindings: createCustomLinkBindings(appliedBatch.customLinkResults, manifestBefore?.customLinkBindings ?? [], input.plan.customLinkOperations),
+      endpointBindings: createEndpointBindings(appliedBatch.endpointResults, manifestBefore?.endpointBindings ?? [], input.plan.endpointOperations),
     }, input.plan.manifestRevision)
     manifestRevision = saved.revision
   } catch (error) {
@@ -957,8 +865,7 @@ export async function applySkillsBatchPlan(input: ApplySkillsPlanInput): Promise
     appliedAt: now,
     manifestRevision,
     results,
-    platformResults: appliedBatch.platformResults,
-    customLinkResults: appliedBatch.customLinkResults,
+    endpointResults: appliedBatch.endpointResults,
   }
   const stored: StoredBatchReceipt = { receipt, manifestBefore, appliedBatch }
   try {
@@ -981,8 +888,36 @@ export async function applySkillsBatchPlan(input: ApplySkillsPlanInput): Promise
   return receipt
 }
 
+/** 将历史 v3/v4 回执归一化为统一 endpointResults 视图。 */
+function normalizeStoredReceipt(raw: NonNullable<StoredBatchReceipt['receipt']>): SkillsBatchReceipt {
+  if (Array.isArray(raw.endpointResults)) return raw
+  const legacyPlatforms = (raw.platformResults ?? []).map((entry) => ({
+    ...entry,
+    source: 'builtin' as const,
+    name: entry.platform,
+  }))
+  const legacyCustom = (raw.customLinkResults ?? []).map((entry) => ({
+    platform: entry.id,
+    source: 'user' as const,
+    name: entry.name,
+    path: entry.path,
+    target: entry.target,
+    status: entry.status,
+    ...(entry.backup ? { backup: entry.backup } : {}),
+    warnings: entry.warnings,
+  }))
+  return {
+    id: raw.id,
+    planHash: raw.planHash,
+    appliedAt: raw.appliedAt,
+    manifestRevision: raw.manifestRevision,
+    results: raw.results,
+    endpointResults: [...legacyPlatforms, ...legacyCustom],
+  }
+}
+
 /**
- * 列出本机已完成的 Skills 批量回执。
+ * 列出本机已完成的 Skills 批量回执（兼容读取历史 v3 回执）。
  * @param dataDir AskX 数据目录。
  * @returns 按时间倒序排列的回执。
  */
@@ -997,13 +932,12 @@ export async function listSkillsReceipts(dataDir: string): Promise<SkillsBatchRe
   }
   const receipts = await Promise.all(names.map(async (name) => {
     try {
-      const stored = JSON.parse(await readFile(join(directory, name), 'utf8')) as { status?: string; receipt?: SkillsBatchReceipt }
-      if (stored.status !== 'complete' || !stored.receipt) return undefined
-      return {
-        ...stored.receipt,
-        platformResults: stored.receipt.platformResults ?? [],
-        customLinkResults: stored.receipt.customLinkResults ?? [],
+      const stored = JSON.parse(await readFile(join(directory, name), 'utf8')) as {
+        status?: string
+        receipt?: StoredBatchReceipt['receipt']
       }
+      if (stored.status !== 'complete' || !stored.receipt) return undefined
+      return normalizeStoredReceipt(stored.receipt)
     } catch {
       return undefined
     }
@@ -1044,10 +978,11 @@ export async function rollbackSkillsReceipt(
   if (stored.manifestBefore) await manifestStore.write(stored.manifestBefore, stored.receipt.manifestRevision)
   else await manifestStore.remove(stored.receipt.manifestRevision)
   await writeInternalJson(path, { ...stored, status: 'rolled-back', rolledBackAt: new Date().toISOString() })
+  const allBackups = [...(stored.appliedBatch.endpointBackups ?? []), ...(stored.appliedBatch.platformBackups ?? [])]
   return {
     receiptId,
     rolledBack: true,
-    restoredPaths: stored.appliedBatch.platformBackups.map((backup) => backup.originalPath),
+    restoredPaths: allBackups.map((backup) => backup.originalPath),
     warnings: [],
   }
 }

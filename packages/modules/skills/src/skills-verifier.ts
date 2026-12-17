@@ -1,7 +1,7 @@
 import { lstat, realpath } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { hashSkillDirectory } from './scanner.js'
-import type { ManagedPlatformBinding, ManagedPlatformHealth, ManagedSkillHealth, ManagedSkillRecord } from './skill-types.js'
+import type { ManagedEndpointBinding, ManagedPlatformHealth, ManagedSkillHealth, ManagedSkillRecord } from './skill-types.js'
 
 /** 判断路径是否存在，失效软链也视为存在。 */
 async function pathExists(path: string): Promise<boolean> {
@@ -35,8 +35,8 @@ export async function verifyCanonicalSkill(path: string, expectedHash: string): 
 }
 
 /**
- * 验证平台路径是指向统一源的软链。
- * @param path 平台软链路径。
+ * 验证接入端路径是指向统一源的软链。
+ * @param path 接入端软链路径。
  * @param expectedTarget 统一源路径。
  */
 export async function verifyManagedLink(path: string, expectedTarget: string): Promise<void> {
@@ -47,7 +47,7 @@ export async function verifyManagedLink(path: string, expectedTarget: string): P
 }
 
 /**
- * 检查一个受管 Skill 的统一源和平台绑定，不修改文件系统。
+ * 检查一个受管 Skill 的统一源状态，不修改文件系统。
  * @param record manifest 中登记的受管 Skill。
  * @returns 当前健康状态。
  */
@@ -67,33 +67,33 @@ export async function inspectManagedSkill(record: ManagedSkillRecord): Promise<M
 }
 
 /**
- * 检查平台 Skills 根目录是否仍指向 AskX 统一目录。
- * @param binding Manifest 登记的平台根目录绑定。
+ * 检查统一接入端 Skills 根目录是否仍指向 AskX 统一目录。
+ * @param binding Manifest 登记的接入端根目录绑定。
  * @returns 当前根目录绑定健康状态。
  */
-export async function inspectManagedPlatformBinding(binding: ManagedPlatformBinding): Promise<ManagedPlatformHealth> {
+export async function inspectManagedEndpointBinding(binding: ManagedEndpointBinding): Promise<ManagedPlatformHealth> {
   if (binding.suspendedAt && binding.suspendedPath) {
     try {
       await verifyManagedLink(binding.suspendedPath, binding.target)
       if (binding.originalRootBackup) {
-        if (!await pathExists(binding.path)) throw new Error(`接入前的平台 Skills 目录未恢复：${binding.path}`)
-        if (await pathExists(binding.originalRootBackup.backupPath)) throw new Error(`平台原目录的备份位置被占用：${binding.originalRootBackup.backupPath}`)
-        if (await isManagedLink(binding.path, binding.target)) throw new Error(`接入前的平台 Skills 目录未恢复：${binding.path}`)
+        if (!await pathExists(binding.path)) throw new Error(`接入前的原目录未恢复：${binding.path}`)
+        if (await pathExists(binding.originalRootBackup.backupPath)) throw new Error(`原目录的备份位置被占用：${binding.originalRootBackup.backupPath}`)
+        if (await isManagedLink(binding.path, binding.target)) throw new Error(`接入前的原目录未恢复：${binding.path}`)
       } else if (await pathExists(binding.path)) {
-        throw new Error(`平台路径在取消软链期间被占用：${binding.path}`)
+        throw new Error(`接入端路径在暂停软链期间被占用：${binding.path}`)
       }
-      return { platform: binding.platform, status: 'suspended', connected: false, issues: [] }
+      return { platform: binding.platform, source: binding.source, name: binding.name, status: 'suspended', connected: false, issues: [] }
     } catch (error) {
-      return { platform: binding.platform, status: 'broken', connected: false, issues: [(error as Error).message] }
+      return { platform: binding.platform, source: binding.source, name: binding.name, status: 'broken', connected: false, issues: [(error as Error).message] }
     }
   }
   try {
     await verifyManagedLink(binding.path, binding.target)
     if (binding.originalRootBackup && !await pathExists(binding.originalRootBackup.backupPath)) {
-      throw new Error(`接入前的平台 Skills 目录备份已丢失：${binding.originalRootBackup.backupPath}`)
+      throw new Error(`接入前的原目录备份已丢失：${binding.originalRootBackup.backupPath}`)
     }
-    return { platform: binding.platform, status: 'connected', connected: true, issues: [] }
+    return { platform: binding.platform, source: binding.source, name: binding.name, status: 'connected', connected: true, issues: [] }
   } catch (error) {
-    return { platform: binding.platform, status: 'broken', connected: false, issues: [(error as Error).message || `平台根目录绑定失效：${binding.path}`] }
+    return { platform: binding.platform, source: binding.source, name: binding.name, status: 'broken', connected: false, issues: [(error as Error).message || `接入端根目录绑定失效：${binding.path}`] }
   }
 }

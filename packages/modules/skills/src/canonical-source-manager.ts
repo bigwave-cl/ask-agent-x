@@ -3,10 +3,21 @@ import { createReadStream } from 'node:fs'
 import { cp, lstat, mkdir, readFile, readdir, readlink, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { stableHash, type UserConsent } from '@askx/core'
+import { safeMovePath } from '@askx/core/safe-fs'
 import { managedDirectoryLinkType } from '@askx/platform-adapters'
 import { z } from 'zod'
+import { resolveDefaultSuspendedPath } from './endpoint-link-manager.js'
 import type { SkillsManifestStore } from './manifest-store.js'
-import { managedCustomLinkBindingSchema, managedLocalSkillRecordSchema, managedPlatformBindingSchema, managedSkillRecordSchema, type ManagedCustomLinkBinding, type ManagedLocalSkillRecord, type ManagedPlatformBinding, type ManagedSkillRecord, type SkillsManifest } from './skill-types.js'
+import { SkillManagerRegistryStore, type AskxSkillRegistryEntry } from './skill-manager-registry.js'
+import {
+  managedEndpointBindingSchema,
+  managedLocalSkillRecordSchema,
+  managedSkillRecordSchema,
+  type ManagedEndpointBinding,
+  type ManagedLocalSkillRecord,
+  type ManagedSkillRecord,
+  type SkillsManifest,
+} from './skill-types.js'
 import { verifyManagedLink } from './skills-verifier.js'
 
 /** 用户可管理的统一源备份目录名。 */
@@ -188,10 +199,12 @@ interface CanonicalBackupMetadata {
   localEntryCount?: number | undefined
   /** 备份时仍处于启用状态的软链绑定。 */
   links: CanonicalLinkBackupItem[]
-  /** 备份时完整的平台软链配置。 */
-  platformBindings: ManagedPlatformBinding[]
-  /** 备份时完整的自定义软链配置。 */
-  customLinkBindings: ManagedCustomLinkBinding[]
+  /** 备份时完整的统一接入端软链配置（v4）。 */
+  endpointBindings?: ManagedEndpointBinding[] | undefined
+  /** 兼容旧版备份中的平台软链配置。 */
+  platformBindings?: Array<{ platform: string; path: string; target: string }> | undefined
+  /** 兼容旧版备份中的自定义软链配置。 */
+  customLinkBindings?: Array<{ id: string; name: string; path: string; target: string }> | undefined
 }
 
 /** 统一源目录的只读内容快照。 */
@@ -246,8 +259,9 @@ const canonicalBackupMetadataSchema = z.object({
     path: z.string().min(1),
     kind: z.enum(['platform', 'custom']),
   })).default([]),
-  platformBindings: z.array(managedPlatformBindingSchema).default([]),
-  customLinkBindings: z.array(managedCustomLinkBindingSchema).default([]),
+  endpointBindings: z.array(managedEndpointBindingSchema).default([]),
+  platformBindings: z.array(z.unknown()).default([]).optional(),
+  customLinkBindings: z.array(z.unknown()).default([]).optional(),
 })
 
 /** 统一源二次操作计划运行时校验。 */
@@ -304,12 +318,14 @@ type UnsignedCanonicalSourceMutationPlan = Omit<CanonicalSourceMutationPlan, 'ha
 
 /** 收集当前仍有效的软链绑定，供清空备份与结果展示复用。 */
 function collectLinkBindings(manifest: SkillsManifest): CanonicalLinkBackupItem[] {
-  return [
-    ...manifest.platformBindings
-      .map((binding) => ({ id: binding.platform, name: binding.platform, path: binding.path, kind: 'platform' as const })),
-    ...(manifest.customLinkBindings ?? [])
-      .map((binding) => ({ id: binding.id, name: binding.name, path: binding.path, kind: 'custom' as const })),
-  ].sort((left, right) => left.name.localeCompare(right.name) || left.path.localeCompare(right.path))
+  return manifest.endpointBindings
+    .map((binding) => ({
+      id: binding.platform,
+      name: binding.name || binding.platform,
+      path: binding.path,
+      kind: binding.source === 'builtin' ? 'platform' as const : 'custom' as const,
+    }))
+    .sort((left, right) => left.name.localeCompare(right.name) || left.path.localeCompare(right.path))
 }
 
 /** 获取统一源绝对路径。 */
@@ -527,7 +543,18 @@ async function createDetectionState(context: CanonicalSourceManagerContext, mani
   const source = await inspectDirectory(resolveCanonicalRoot(context))
   const localSource = await inspectDirectory(resolveLocalSkillsRoot(context))
   const sources = { source, localSource }
-  if (action === 'clear') return { sources, fingerprint: stableHash({ action, sources, manifestSkills: manifest.skills, manifestLocalSkills: manifest.localSkills ?? [], platformBindings: manifest.platformBindings, customLinkBindings: manifest.customLinkBindings ?? [] }) }
+  if (action === 'clear') {
+    return {
+      sources,
+      fingerprint: stableHash({
+        action,
+        sources,
+        manifestSkills: manifest.skills,
+        manifestLocalSkills: manifest.localSkills ?? [],
+        endpointBindings: manifest.endpointBindings,
+      }),
+    }
+  }
   if (!backupVersion) throw new Error('该操作缺少统一源备份版本。')
   const backup = await readBackupState(context, backupVersion)
   return {
@@ -606,6 +633,7 @@ async function createPersistentBackup(context: CanonicalSourceManagerContext, pl
     await cp(resolveCanonicalRoot(context), join(temporaryPath, BACKUP_SOURCE_DIRECTORY), {
       recursive: true,
       dereference: false,
+      verbatimSymlinks: true,
       preserveTimestamps: true,
       errorOnExist: true,
     })
@@ -614,6 +642,7 @@ async function createPersistentBackup(context: CanonicalSourceManagerContext, pl
       await cp(resolveLocalSkillsRoot(context), join(temporaryPath, BACKUP_LOCAL_SOURCE_DIRECTORY), {
         recursive: true,
         dereference: false,
+        verbatimSymlinks: true,
         preserveTimestamps: true,
         force: true,
       })
@@ -636,8 +665,7 @@ async function createPersistentBackup(context: CanonicalSourceManagerContext, pl
       localSourceFingerprint: copiedLocal.fingerprint,
       localEntryCount: copiedLocal.entryCount,
       links: plan.linkBindings,
-      platformBindings: manifest.platformBindings,
-      customLinkBindings: manifest.customLinkBindings ?? [],
+      endpointBindings: manifest.endpointBindings,
     }
     await writeFile(join(temporaryPath, BACKUP_METADATA_FILE), `${JSON.stringify(metadata, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
     await rename(temporaryPath, finalPath)
@@ -654,7 +682,7 @@ async function createPersistentBackup(context: CanonicalSourceManagerContext, pl
 /** 在失败时恢复统一源目录的原始状态。 */
 async function rollbackCanonicalRoot(canonicalRoot: string, originalPath: string, replacementApplied: boolean, originalMoved: boolean): Promise<void> {
   if (replacementApplied) await rm(canonicalRoot, { recursive: true, force: true })
-  if (originalMoved) await rename(originalPath, canonicalRoot)
+  if (originalMoved) await safeMovePath(originalPath, canonicalRoot)
 }
 
 /** 清空软链时完成的一次路径移动。 */
@@ -673,30 +701,17 @@ interface RemovedClearLink {
   target: string
 }
 
-/** 获取平台或自定义绑定的隐藏软链路径。 */
-function resolveClearSuspendedPath(kind: 'platform' | 'custom', id: string, path: string, suspendedPath?: string): string {
-  if (suspendedPath) return suspendedPath
-  if (kind === 'platform') return join(dirname(path), `.askx-${id}-skills-link`)
-  const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 16)
-  if (!safeId) throw new Error(`自定义目录绑定标识无效：${id}`)
-  return join(dirname(path), `.askx-custom-${safeId}-skills-link`)
-}
-
 /** 移动路径并记录回滚信息。 */
 async function moveForClear(source: string, target: string, moves: AppliedClearLinkMove[]): Promise<void> {
   await mkdir(dirname(target), { recursive: true, mode: 0o700 })
-  await rename(source, target)
+  await safeMovePath(source, target)
   moves.push({ source, target })
 }
 
 /** 清除全部受管软链并恢复接入前目录，失败时由调用方统一回滚。 */
 async function clearManagedLinks(manifest: SkillsManifest, moves: AppliedClearLinkMove[], removedLinks: RemovedClearLink[]): Promise<void> {
-  const bindings = [
-    ...manifest.platformBindings.map((binding) => ({ ...binding, id: binding.platform, kind: 'platform' as const })),
-    ...(manifest.customLinkBindings ?? []).map((binding) => ({ ...binding, kind: 'custom' as const })),
-  ]
-  for (const binding of bindings) {
-    const hiddenPath = resolveClearSuspendedPath(binding.kind, binding.id, binding.path, binding.suspendedPath)
+  for (const binding of manifest.endpointBindings) {
+    const hiddenPath = binding.suspendedPath ?? resolveDefaultSuspendedPath(binding.platform, binding.path)
     if (!binding.suspendedAt) {
       await verifyManagedLink(binding.path, binding.target)
       await moveForClear(binding.path, hiddenPath, moves)
@@ -715,7 +730,7 @@ async function rollbackManagedLinks(moves: AppliedClearLinkMove[], removedLinks:
     await mkdir(dirname(link.path), { recursive: true, mode: 0o700 })
     await symlink(link.target, link.path, managedDirectoryLinkType())
   }
-  for (const move of [...moves].reverse()) await rename(move.target, move.source)
+  for (const move of [...moves].reverse()) await safeMovePath(move.target, move.source)
 }
 
 /** 应用经过确认的统一源清空计划。 */
@@ -778,27 +793,28 @@ async function applyClearPlan(context: CanonicalSourceManagerContext, plan: Cano
       await cp(systemSkill.canonicalPath, join(replacementPath, systemSkill.name), {
         recursive: true,
         dereference: false,
+        verbatimSymlinks: true,
         preserveTimestamps: true,
         errorOnExist: true,
       })
       if (sources.source.kind === 'directory') {
-        await rename(canonicalRoot, originalPath)
+        await safeMovePath(canonicalRoot, originalPath)
         originalMoved = true
       }
-      await rename(replacementPath, canonicalRoot)
+      await safeMovePath(replacementPath, canonicalRoot)
       replacementApplied = true
       await mkdir(replacementLocalPath, { recursive: true, mode: 0o700 })
       if (sources.localSource.kind === 'directory') {
-        await rename(localSkillsRoot, originalLocalPath)
+        await safeMovePath(localSkillsRoot, originalLocalPath)
         originalLocalMoved = true
       }
-      await rename(replacementLocalPath, localSkillsRoot)
+      await safeMovePath(replacementLocalPath, localSkillsRoot)
       replacementLocalApplied = true
     }
     savedManifest = await context.manifestStore.write({
       ...manifest,
       ...(clearSkills ? { skills: [systemSkill], localSkills: [] } : {}),
-      ...(clearLinks ? { platformBindings: [], customLinkBindings: [] } : {}),
+      ...(clearLinks ? { endpointBindings: [] } : {}),
     }, manifest.revision)
     if (clearSkills) {
       const verified = await inspectDirectory(canonicalRoot)
@@ -843,11 +859,53 @@ async function applyClearPlan(context: CanonicalSourceManagerContext, plan: Cano
   }
 }
 
+/** 从两个可选 ISO 时间戳中选择较晚的一项。 */
+function pickNewerIsoTimestamp(left?: string, right?: string): string | undefined {
+  if (!left) return right
+  if (!right) return left
+  const leftMs = Date.parse(left)
+  const rightMs = Date.parse(right)
+  if (Number.isNaN(leftMs)) return right
+  if (Number.isNaN(rightMs)) return left
+  return leftMs >= rightMs ? left : right
+}
+
+/** 恢复完成后单调保留恢复前更高的 Skill usage_count 与更新的 last_used_at。 */
+async function preserveUsageAfterRestore(
+  registryStore: SkillManagerRegistryStore,
+  preRestoreRegistry: Awaited<ReturnType<SkillManagerRegistryStore['read']>>,
+): Promise<void> {
+  if (!preRestoreRegistry) return
+  const restoredRegistry = await registryStore.read().catch(() => null)
+  if (!restoredRegistry) return
+  const mergedSkills: Record<string, AskxSkillRegistryEntry> = { ...restoredRegistry.skills }
+  let changed = false
+  for (const [skillId, restoredEntry] of Object.entries(restoredRegistry.skills)) {
+    const previousEntry = preRestoreRegistry.skills[skillId]
+    if (!previousEntry) continue
+    const mergedUsageCount = Math.max(restoredEntry.usage_count, previousEntry.usage_count)
+    const mergedLastUsedAt = pickNewerIsoTimestamp(restoredEntry.last_used_at, previousEntry.last_used_at)
+    if (mergedUsageCount !== restoredEntry.usage_count || mergedLastUsedAt !== restoredEntry.last_used_at) {
+      mergedSkills[skillId] = {
+        ...restoredEntry,
+        usage_count: mergedUsageCount,
+        ...(mergedLastUsedAt ? { last_used_at: mergedLastUsedAt } : {}),
+      }
+      changed = true
+    }
+  }
+  if (changed) {
+    await registryStore.write({ ...restoredRegistry, skills: mergedSkills }, restoredRegistry.revision)
+  }
+}
+
 /** 应用经过确认的统一源备份恢复计划。 */
 async function applyRestorePlan(context: CanonicalSourceManagerContext, plan: CanonicalSourceMutationPlan, manifest: SkillsManifest, sources: ManagedSkillsSnapshot): Promise<CanonicalSourceMutationReceipt> {
   if (!plan.backupVersion) throw new Error('恢复计划缺少备份版本。')
   const backup = await readBackupState(context, plan.backupVersion)
   if (!backup.summary.valid || !backup.metadata) throw new Error(backup.summary.issue ?? '统一源备份已经损坏，不能恢复。')
+  const registryStore = new SkillManagerRegistryStore(context.manifestStore.dataDir)
+  const preRestoreRegistry = await registryStore.read().catch(() => null)
   const canonicalRoot = resolveCanonicalRoot(context)
   const localSkillsRoot = resolveLocalSkillsRoot(context)
   const transactionRoot = join(context.manifestStore.dataDir, 'transactions', `canonical-restore-${plan.id}`)
@@ -865,6 +923,7 @@ async function applyRestorePlan(context: CanonicalSourceManagerContext, plan: Ca
     await cp(join(backup.summary.path, BACKUP_SOURCE_DIRECTORY), replacementPath, {
       recursive: true,
       dereference: false,
+      verbatimSymlinks: true,
       preserveTimestamps: true,
       errorOnExist: true,
     })
@@ -872,6 +931,7 @@ async function applyRestorePlan(context: CanonicalSourceManagerContext, plan: Ca
       await cp(join(backup.summary.path, BACKUP_LOCAL_SOURCE_DIRECTORY), replacementLocalPath, {
         recursive: true,
         dereference: false,
+        verbatimSymlinks: true,
         preserveTimestamps: true,
         errorOnExist: true,
       })
@@ -884,16 +944,16 @@ async function applyRestorePlan(context: CanonicalSourceManagerContext, plan: Ca
     if (backup.metadata.localSourceFingerprint !== undefined
       && (stagedLocal.fingerprint !== backup.metadata.localSourceFingerprint || stagedLocal.entryCount !== backup.metadata.localEntryCount)) throw new Error('本地 Skill 恢复内容写入暂存区后校验失败。')
     if (sources.source.kind === 'directory') {
-      await rename(canonicalRoot, originalPath)
+      await safeMovePath(canonicalRoot, originalPath)
       originalMoved = true
     }
-    await rename(replacementPath, canonicalRoot)
+    await safeMovePath(replacementPath, canonicalRoot)
     replacementApplied = true
     if (sources.localSource.kind === 'directory') {
-      await rename(localSkillsRoot, originalLocalPath)
+      await safeMovePath(localSkillsRoot, originalLocalPath)
       originalLocalMoved = true
     }
-    await rename(replacementLocalPath, localSkillsRoot)
+    await safeMovePath(replacementLocalPath, localSkillsRoot)
     replacementLocalApplied = true
     const restoredSkills = backup.metadata.skills.map((skill) => ({ ...skill, canonicalPath: join(canonicalRoot, skill.name) }))
     const restoredLocalSkills = (backup.metadata.localSkills ?? []).map((skill) => ({
@@ -907,6 +967,7 @@ async function applyRestorePlan(context: CanonicalSourceManagerContext, plan: Ca
     const verifiedLocal = await inspectDirectory(localSkillsRoot)
     if (backup.metadata.localSourceFingerprint !== undefined
       && (verifiedLocal.fingerprint !== backup.metadata.localSourceFingerprint || verifiedLocal.entryCount !== backup.metadata.localEntryCount)) throw new Error('本地 Skill 恢复后验证失败。')
+    await preserveUsageAfterRestore(registryStore, preRestoreRegistry)
     await rm(transactionRoot, { recursive: true, force: true }).catch(() => undefined)
     return {
       id: randomUUID(),

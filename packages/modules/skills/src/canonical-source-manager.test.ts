@@ -11,6 +11,7 @@ import {
 import { installBuiltinSkillManager } from './builtin-skill-manager.js'
 import { SkillsManifestStore } from './manifest-store.js'
 import { hashSkillDirectory } from './scanner.js'
+import { SkillManagerRegistryStore } from './skill-manager-registry.js'
 
 /** 当前测试创建的临时数据目录。 */
 const temporaryDirectories: string[] = []
@@ -37,14 +38,17 @@ async function createFixture(withSkill = true, withBinding = true) {
   }
   if (withBinding) await symlink(canonicalRoot, join(dataDir, 'claude-skills'), 'dir')
   await manifestStore.write({
-    version: 3,
+    version: 4,
     revision: 0,
     initializedAt: new Date('2026-08-01T08:00:00.000Z').toISOString(),
+    enabledPlatforms: ['claude'],
     lastScan: { scannedAt: new Date('2026-08-01T08:00:00.000Z').toISOString(), fingerprint: 'fixture', platforms: ['claude'] },
     skills,
     localSkills: [],
-    platformBindings: withBinding ? [{
+    endpointBindings: withBinding ? [{
       platform: 'claude',
+      source: 'builtin',
+      name: 'Claude Code',
       path: join(dataDir, 'claude-skills'),
       target: canonicalRoot,
       updatedAt: new Date('2026-08-01T08:00:00.000Z').toISOString(),
@@ -96,12 +100,12 @@ describe('统一 Skill 来源备份管理', () => {
     expect(firstReceipt.createdBackup?.version).toBe('2026-08-03-01')
     expect(firstReceipt.createdBackup?.label).toBe('2026-08-03-01')
     expect(firstReceipt.clearBackupSummary).toMatchObject({
-      links: [{ name: 'claude', status: 'backed-up' }],
+      links: [{ name: 'Claude Code', status: 'backed-up' }],
       skills: { cleared: 1, notCleared: 0, backedUp: 1, notBackedUp: 0, failed: 0 },
       linkSummary: {
-        cleared: [{ name: 'claude' }],
+        cleared: [{ name: 'Claude Code' }],
         notCleared: [],
-        backedUp: [{ name: 'claude' }],
+        backedUp: [{ name: 'Claude Code' }],
         notBackedUp: [],
       },
       backupVersion: '2026-08-03-01',
@@ -184,7 +188,7 @@ describe('统一 Skill 来源备份管理', () => {
     expect(receipt.clearBackupSummary).toMatchObject({
       links: [],
       skills: { cleared: 1, notCleared: 0, backedUp: 0, notBackedUp: 1, failed: 0 },
-      linkSummary: { cleared: [{ name: 'claude' }], notCleared: [], backedUp: [], notBackedUp: [{ name: 'claude' }] },
+      linkSummary: { cleared: [{ name: 'Claude Code' }], notCleared: [], backedUp: [], notBackedUp: [{ name: 'Claude Code' }] },
     })
     expect(await listCanonicalSkillsBackups({ manifestStore: fixture.manifestStore })).toEqual([])
     expect(await readdir(fixture.canonicalRoot)).toEqual(['askx-skill-manager'])
@@ -213,7 +217,7 @@ describe('统一 Skill 来源备份管理', () => {
     expect(plan.clearModules).toEqual(['skills'])
     expect(plan.linkBindings).toEqual([])
     await applyCanonicalSourceMutationPlan({ manifestStore: fixture.manifestStore }, plan, consent(plan))
-    expect((await fixture.manifestStore.read())?.platformBindings.map((binding) => binding.platform)).toEqual(['claude'])
+    expect((await fixture.manifestStore.read())?.endpointBindings.map((binding) => binding.platform)).toEqual(['claude'])
     expect(await readFile(join(fixture.dataDir, 'claude-skills', 'askx-skill-manager', 'SKILL.md'), 'utf8')).toContain('askx-skill-manager')
   })
 
@@ -223,7 +227,7 @@ describe('统一 Skill 来源备份管理', () => {
     expect(plan.clearModules).toEqual(['links'])
     const receipt = await applyCanonicalSourceMutationPlan({ manifestStore: fixture.manifestStore }, plan, consent(plan))
     expect(receipt.clearBackupSummary?.skills).toEqual({ cleared: 0, notCleared: 1, backedUp: 0, notBackedUp: 1, failed: 0 })
-    expect((await fixture.manifestStore.read())?.platformBindings).toEqual([])
+    expect((await fixture.manifestStore.read())?.endpointBindings).toEqual([])
     expect(await readFile(join(fixture.canonicalRoot, 'demo-skill', 'SKILL.md'), 'utf8')).toContain('初始内容')
   })
 
@@ -237,7 +241,53 @@ describe('统一 Skill 来源备份管理', () => {
     expect(await readFile(join(fixture.canonicalRoot, 'demo-skill', 'SKILL.md'), 'utf8')).toContain('初始内容')
     const manifest = await fixture.manifestStore.read()
     expect(manifest?.skills.map((skill) => skill.name)).toEqual(['askx-skill-manager', 'demo-skill'])
-    expect(manifest?.platformBindings).toEqual([])
+    expect(manifest?.endpointBindings).toEqual([])
+  })
+
+  it('从备份恢复统一源时单调保留更高的 usage_count 与更新的 last_used_at', async () => {
+    const fixture = await createFixture()
+    const registryStore = new SkillManagerRegistryStore(fixture.dataDir)
+    const emptyRegistry = await registryStore.createEmpty()
+    const first = await registryStore.write({
+      ...emptyRegistry,
+      skills: {
+        skill_demo: {
+          current_name: 'demo-skill',
+          aliases: [],
+          version: '1.0.0',
+          content_sha256: 'a'.repeat(64),
+          usage_count: 2,
+          last_used_at: '2026-08-01T09:00:00.000Z',
+          targets: {},
+        },
+      },
+    }, emptyRegistry.revision)
+
+    const clearPlan = await createCanonicalSourceMutationPlan({ manifestStore: fixture.manifestStore }, 'clear', undefined, new Date('2026-08-03T12:00:00.000Z'))
+    await applyCanonicalSourceMutationPlan({ manifestStore: fixture.manifestStore }, clearPlan, consent(clearPlan))
+
+    const currentAfterClear = (await registryStore.read())!
+    await registryStore.write({
+      ...currentAfterClear,
+      skills: {
+        skill_demo: {
+          current_name: 'demo-skill',
+          aliases: [],
+          version: '1.0.0',
+          content_sha256: 'a'.repeat(64),
+          usage_count: Math.max(first.skills.skill_demo!.usage_count, 9),
+          last_used_at: '2026-08-05T15:00:00.000Z',
+          targets: {},
+        },
+      },
+    }, currentAfterClear.revision)
+
+    const restorePlan = await createCanonicalSourceMutationPlan({ manifestStore: fixture.manifestStore }, 'restore', '2026-08-03-01')
+    await applyCanonicalSourceMutationPlan({ manifestStore: fixture.manifestStore }, restorePlan, consent(restorePlan))
+
+    const merged = await registryStore.read()
+    expect(merged?.skills.skill_demo?.usage_count).toBe(9)
+    expect(merged?.skills.skill_demo?.last_used_at).toBe('2026-08-05T15:00:00.000Z')
   })
 
   it('永久删除备份后无法再次恢复', async () => {
