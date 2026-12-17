@@ -12,10 +12,12 @@ export interface SkillsBatchPlanSummary {
   keep: number
   /** 因内容冲突而保留现状的数量。 */
   conflicts: number
-  /** 将建立根目录绑定的平台数量。 */
-  platformLinks: number
-  /** 将建立根目录绑定的自定义目录数量。 */
-  customLinks: number
+  /** 将处理的内置平台根目录绑定数量。 */
+  builtinLinks: number
+  /** 将处理的用户自定义平台根目录绑定数量。 */
+  userLinks: number
+  /** 全部接入端根目录操作总数量。 */
+  endpointLinks: number
 }
 
 /** CLI 软链结果对应的用户语义。 */
@@ -53,6 +55,7 @@ export function createSafeSyncDecisions(report: SkillsScanReport): SkillDecision
  * 按用户在交互向导中勾选的分组生成安全同步决策。
  * @param report 最新只读扫描报告。
  * @param selectedGroupIds 用户明确选择同步的扫描分组 ID。
+ * @param conflictDecisions 用户已选择的冲突处理决策。
  * @returns 完整覆盖所有扫描分组的决策；未选择或不安全的分组保持现状。
  */
 export function createSelectedSyncDecisions(report: SkillsScanReport, selectedGroupIds: readonly string[], conflictDecisions: readonly SkillDecision[] = []): SkillDecision[] {
@@ -89,13 +92,16 @@ export function createKeepDecisions(report: SkillsScanReport): SkillDecision[] {
  */
 export function summarizeSkillsBatchPlan(plan: SkillsBatchPlan, report: SkillsScanReport): SkillsBatchPlanSummary {
   const conflicts = new Set(report.groups.filter((group) => group.status === 'conflict').map((group) => group.id))
+  const builtinLinks = plan.endpointOperations.filter((operation) => operation.source === 'builtin').length
+  const userLinks = plan.endpointOperations.filter((operation) => operation.source === 'user').length
   return {
     total: plan.units.length,
     adopt: plan.units.filter((unit) => unit.decision.kind === 'adopt').length,
     merge: plan.units.filter((unit) => unit.decision.kind === 'merge').length,
     keep: plan.units.filter((unit) => unit.decision.kind === 'keep').length,
     conflicts: plan.units.filter((unit) => unit.decision.kind === 'keep' && conflicts.has(unit.decision.groupId)).length,
-    platformLinks: plan.platformOperations.length,
-    customLinks: plan.customLinkOperations.length,
+    builtinLinks,
+    userLinks,
+    endpointLinks: plan.endpointOperations.length,
   }
 }

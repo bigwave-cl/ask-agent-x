@@ -9,7 +9,6 @@ function createReport(): SkillsScanReport {
     scannedAt: '2026-08-04T00:00:00.000Z',
     platforms: ['claude'],
     platformStatuses: [],
-    customRoots: [],
     locations: [],
     fingerprint: 'scan-fingerprint',
     groups: [
@@ -95,14 +94,25 @@ describe('Skills CLI helpers', () => {
     ])
   })
 
-  it('按计划和扫描状态输出确认摘要', () => {
+  it('按计划和扫描状态输出统一接入端确认摘要', () => {
     const report = createReport()
     const plan = {
       units: createSafeSyncDecisions(report).map((decision, index) => ({ id: String(index), skillName: report.groups[index]!.name, decision, operations: [], warnings: [] })),
-      platformOperations: [{ kind: 'bind-platform', action: 'bind', platform: 'claude', path: '/tmp/skills', target: '/tmp/askx' }],
-      customLinkOperations: [],
+      endpointOperations: [
+        { kind: 'bind-endpoint', action: 'bind', platform: 'claude', source: 'builtin', name: 'Claude Code', path: '/tmp/.claude/skills', target: '/tmp/askx' },
+        { kind: 'bind-endpoint', action: 'bind', platform: 'my-agent', source: 'user', name: 'My Agent', path: '/tmp/my-agent/skills', target: '/tmp/askx' },
+      ],
     } as unknown as SkillsBatchPlan
 
-    expect(summarizeSkillsBatchPlan(plan, report)).toEqual({ total: 3, adopt: 1, merge: 1, keep: 1, conflicts: 1, platformLinks: 1, customLinks: 0 })
+    expect(summarizeSkillsBatchPlan(plan, report)).toEqual({
+      total: 3,
+      adopt: 1,
+      merge: 1,
+      keep: 1,
+      conflicts: 1,
+      builtinLinks: 1,
+      userLinks: 1,
+      endpointLinks: 2,
+    })
   })
 })
