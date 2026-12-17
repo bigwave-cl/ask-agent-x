@@ -9,10 +9,16 @@
 
 | 命令 | 类型 | 作用 |
 | --- | --- | --- |
+| `askx platforms list` | 只读 | 列出两层注册表中的全部内置与用户自定义 Agent 平台。 |
+| `askx platforms add` | 写入 | 零代码添加新的用户 Agent 平台到 `~/.askx/platforms.json`。 |
+| `askx platforms edit <id>` | 写入 | 编辑用户平台，或覆盖内置平台目录与展示名。 |
+| `askx platforms remove <id>` | 写入 | 移除未被软链占用的用户自定义平台。 |
+| `askx platforms reset <id>` | 写入 | 取消对内置平台目录的自定义覆盖并恢复默认配置。 |
+| `askx platforms import <file>` | 写入 | 从 JSON 文件批量导入用户 Agent 平台（单次签名计划）。 |
 | `askx skills` | 只读/首次交互 | 查看当前 Skill；未初始化时进入引导。 |
-| `askx skills scan` | 只读扫描 + 确认写入 | 完整扫描或定向导入。 |
-| `askx skills link` | 写入 | 设置或恢复平台、文件夹软链，不扫描 Skill。 |
-| `askx skills unlink` | 写入 | 取消平台、文件夹软链，不扫描 Skill。 |
+| `askx skills scan` | 只读扫描 + 确认写入 | 完整扫描或定向导入（非 TTY 下自动只读退出）。 |
+| `askx skills link` | 写入 | 设置或恢复已注册平台软链，不扫描 Skill。 |
+| `askx skills unlink` | 写入 | 无损停用平台软链，不扫描 Skill。 |
 | `askx skills status` | 只读 | 检查当前扫描与软链健康状态。 |
 | `askx skills scope` | 写入 | 在共享与本地范围之间迁移已有 Skill。 |
 | `askx skills history list` | 只读 | 查看事务回执。 |
@@ -23,6 +29,29 @@
 | `askx skills backups list` | 只读 | 查看清空备份。 |
 | `askx skills backups restore` | 写入 | 恢复清空备份。 |
 | `askx skills backups remove` | 写入 | 删除清空备份。 |
+
+## `askx platforms`
+
+两层声明式 Agent 平台注册表：内置目录由 `@askx/platform-adapters/catalog/platforms.json` 维护（包含 `agents` 共享发现目录，以及 `codex`、`claude`、`cursor`、`antigravity`、`gemini`、`openclaw`、`windsurf`、`cline`、`opencode` 共 9 个 Agent 预设）；用户自定义或对内置路径的覆盖写入 `~/.askx/platforms.json`（历史 Manifest v1–v3 中的自定义文件夹会在首次读取时无损自动迁移为用户平台）。
+
+```bash
+askx platforms list [--json]
+askx platforms add --name <name> --dir <path> [--id <id>] [--layout <layout>] [-y] [--json]
+askx platforms edit <id> [--name <name>] [--dir <path>] [--layout <layout>] [-y] [--json]
+askx platforms remove <id> [-y] [--json]
+askx platforms reset <id> [-y] [--json]
+askx platforms import <file> [-y] [--json]
+```
+
+| 参数 | 说明 |
+| --- | --- |
+| `--name <name>` | Agent 平台展示名称（缺省 `--id` 时自动生成唯一 slug）。 |
+| `--dir <path>` | 平台 Skills 根目录（支持 `~/` 前缀与绝对路径；禁止指向 `~/.askx`、根目录或与其他平台冲突）。 |
+| `--id <id>` | 显式指定小写 slug 标识，规则为 `^[a-z0-9][a-z0-9_-]{0,63}$` 且不得为系统保留标识。 |
+| `--layout <layout>` | 扫描布局：`auto-root-or-children`（默认，兼容单 Skill 根目录或集合子目录）、`flat-with-local-subdir`、`single-skill-root`。 |
+| `-y, --yes` / `--json` | 确认执行签名写入计划 / 输出纯 JSON。 |
+
+> 若平台存在未解绑的 AskX 受管软链，禁止直接修改其目录或删除/重置该配置；请先执行 `askx skills unlink` 或在 Web 端“删除绑定”。
 
 ## `askx skills`
 
@@ -41,8 +70,8 @@ askx skills scan [--platform <platform>]... [--directory <path>]... [--json]
 
 | 参数 | 必填 | 说明 |
 | --- | --- | --- |
-| `-p, --platform <platform>` | 否 | `codex`、`claude`、`cursor`；支持逗号分隔或重复传入。 |
-| `-d, --directory <path>` | 否 | 自定义 Skills 根目录；可重复传入，保存上限为 3 个。 |
+| `-p, --platform <platform>` | 否 | 任意已注册平台 ID（内置或自定义）；支持逗号分隔或重复传入。 |
+| `-d, --directory <path>` | 否 | 必须匹配一个已在 `askx platforms list` 中注册的平台目录路径，并自动映射为对应平台 ID。 |
 | `--json` | 否 | 只读输出扫描报告，不进入选择、计划或写入。 |
 
 ### 无参数模式
@@ -51,21 +80,21 @@ askx skills scan [--platform <platform>]... [--directory <path>]... [--json]
 askx skills scan
 ```
 
-- 模式：完整重新扫描（`replace`）。
+- 模式：交互 TTY 下执行完整重新扫描（`replace`）；非 TTY（如 CI 或管道输入）或 `--json` 下自动进入 `read-only` 只读扫描并立即退出，不会阻塞等待输入。
 - 交互：选择来源 → 验证和选择 Skill → 选择软链目标 → 确认计划 → 保存。
-- 配置：以本次来源和软链选择重新整理当前配置；未选择的旧绑定无损暂停。
+- 配置：以本次来源和软链选择重新整理 Manifest v4（`enabledPlatforms` + `endpointBindings`）；未选择的旧绑定无损暂停为 `.askx-<platformId>-skills-link`。
 
 ### 带参数模式
 
 ```bash
 askx skills scan --platform codex,claude
-askx skills scan --directory /absolute/path/to/skills
-askx skills scan --platform cursor --directory /absolute/path/to/skills
+askx skills scan --platform my-team-agent
+askx skills scan --directory /absolute/path/to/registered-skills
 ```
 
 - 模式：定向导入（`merge`）。
 - 交互：跳过来源选择，直接验证本次 Skill → 选择本次软链目标 → 确认计划 → 保存。
-- 配置：只合并参数指定的来源和目标，不移除其他历史平台、目录或绑定。
+- 配置：只合并参数指定的已注册平台来源和目标，不移除其他历史平台或绑定。
 
 ### 扫描规则
 
@@ -157,8 +186,8 @@ askx skills manager repair [-y] [--json]
 ```
 
 - 类型：写入。
-- 效果：检测并修复缺失、损坏或版本过期的受保护系统 Skill Manager。
-- 限制：只有确认计划后写入，不会静默修复。
+- 效果：检测并修复缺失、损坏或版本过期的受保护系统 Skill `askx-skill-manager`。
+- 限制：只有确认计划后写入，不会静默修复；Web 在线编辑器也禁止修改受保护系统 Skill，统一保持只读预览。
 
 ## 统计与使用记录
 

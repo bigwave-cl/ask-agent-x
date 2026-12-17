@@ -30,9 +30,11 @@ pnpm askx clear --links
 pnpm askx clear --skills
 pnpm askx clear --backup-name "调整配置前"
 pnpm askx clear --no-backup
+pnpm askx platforms list
+pnpm askx platforms add --name "Team Agent" --dir ~/team-agent/skills --yes
 pnpm askx skills scan
 pnpm askx skills scan --platform codex --platform claude --json
-pnpm askx skills scan --platform claude
+pnpm askx skills scan --platform team-agent
 pnpm askx skills link --platform claude
 # 仅在确认需要替换其他工具创建的软链时显式接管
 pnpm askx skills link --platform claude --takeover-external-link
@@ -174,15 +176,18 @@ npm publish ./dist/npm/askagent-x-26.812.1.tgz --access public
 
 `askx ui` 只监听 `127.0.0.1`。开发环境固定使用 `4242`；发布版首次启动会选择可用的五位端口并记住，后续 `start/restart` 默认复用该生产端口。记住的端口被占用时会明确提示先停止占用服务，不会静默切换端口。启动时会生成一次性会话 token。打开不带 token 的页面会进入欢迎登录页，可通过 `askx ui token` 获取当前 token；验证成功后使用 HttpOnly Cookie 保存本次会话。
 
-首次进入 `/skills-x` 会先选择 Codex、Claude Code、Cursor 管理范围，再执行只读目录扫描。平台只是 AskX 根据当前操作系统预设的 Skills 目录，自选文件夹与平台目录复用同一套枚举、读取、内容指纹和去重规则。用户确认后，AskX 先生成 `~/.askx/skills` 统一源，再逐个平台备份原 Skills 目录并接入统一源；单个平台失败只恢复并标记该平台。已接入平台可以随时无损取消或恢复软链：取消时隐藏 AskX 创建的根目录软链并原样放回接入前的平台目录，恢复时将该目录原样收回原备份位并放回软链；两种操作都不会扫描、同步或改写任何 Skill，任一步失败都会逆序恢复已经完成的路径移动。任何相关路径被占用时都会安全停止，不覆盖现有内容。macOS/Linux 使用目录软链，原生 Windows 使用目录 junction。
+首次进入 `/skills-x` 会通过平铺卡片展示内置 Agent 平台预设（`codex`、`claude`、`cursor`、`antigravity`、`gemini`、`openclaw`、`windsurf`、`cline`、`opencode` 与 `agents` 共享发现目录）及 `~/.askx/platforms.json` 中的用户自定义平台；历史自定义文件夹也会在首次读取 Manifest v4 时无损自动迁移为用户平台。内置目录清单位于 `packages/platform-adapters/catalog/platforms.json`，维护者和用户均可零代码通过配置文件、`askx platforms` 命令或 Web“新增 Agent 平台”弹窗（支持表单填写与 JSON 批量导入）扩展或覆盖平台目录。用户确认接入计划后，AskX 先生成 `~/.askx/skills` 统一源，再按事务级锁（`skills.tx.lock`）逐个接入端备份原目录并建立软链；单个失败会按逆序安全回滚。已接入平台可无损暂停（隐藏为 `.askx-<platformId>-skills-link` 并放回原目录）、恢复或移除绑定；macOS/Linux 使用目录软链，原生 Windows 使用目录 junction。
 
-CLI 提供相同的计划与授权链路：`askx skills scan` 负责完整重新扫描或带参数定向导入；`askx skills link` 只建立或恢复所选平台和文件夹的整目录软链；`askx skills unlink` 只无损停用软链。交互终端会显示计划并等待确认，`scan --json` 只输出稳定的只读扫描结果。首次交互扫描提供 Ink 平台多选；定向导入通过重复的 `--platform` 或 `--directory` 明确范围。导入根目录第一层的 `local/` 子目录默认映射为本地专属 Skill，验证时可逐项切换共享/本地范围；已有 Skill 可通过 `askx skills scope <name> --local|--shared` 或 Web 在两种范围间安全迁移。
+CLI 提供相同的声明式注册、计划与授权链路：`askx platforms list|add|edit|remove|reset|import` 管理用户扩展平台；`askx skills scan` 在交互 TTY 下执行完整扫描向导或定向导入，在非 TTY 或 `--json` 下仅执行只读扫描而不阻塞等待；`askx skills link` / `unlink` 统一管理已注册接入端的整目录软链。导入根目录第一层的 `local/` 子目录默认映射为本地专属 Skill，已有 Skill 可通过 `askx skills scope <name> --local|--shared` 或 Web 在两种范围间安全迁移。
 
-AskX 首次保存 Skills 配置时会显式安装内置 `askx-skill-manager`。版本管理状态在 Web 统计页中逐项配置，默认不改造普通 Skill。版本管理使用稳定 `skill_id`、`YY.MDD.N` 和排除管理元数据的业务 Hash。usage 只在用户明确执行 `askx skills usage record` 后写入本地 Registry，不监听平台、不后台采集、不上传。Web 的 Skill 资源区域提供“共享 Skills / 本地 Skills / 统计”三个视图，统计页首次打开时才异步读取 Registry。
+AskX 首次保存 Skills 配置时会显式安装内置受保护系统 Skill `askx-skill-manager`（Web 端仅提供只读预览，禁止在线改写系统文件）。版本管理状态在 Web 统计页中逐项配置，默认不改造普通 Skill；usage 只在用户明确执行 `askx skills usage record` 后写入本地 Registry，不监听平台、不后台采集、不上传。
 
 ```bash
-# 从 Claude Code 和额外目录定向扫描并选择要导入的 Skill
-pnpm askx skills scan --platform claude --directory /absolute/path/to/skills
+# 零代码新增并接入自定义 Agent 平台
+pnpm askx platforms add --name "Team Agent" --dir ~/team-agent/skills --yes
+
+# 从 Claude Code 和自定义平台定向扫描并选择要导入的 Skill
+pnpm askx skills scan --platform claude --platform team-agent
 
 # 将 Claude Code 的整个 Skills 目录绑定到统一源
 pnpm askx skills link --platform claude
@@ -208,7 +213,7 @@ AskX 内部状态写入 `~/.askx/config.json`，并使用 revision、原子写�
 ```text
 packages/
 ├── core/                 # 安全契约、计划签名、配置与模块注册
-├── platform-adapters/    # Codex / Claude / Cursor 检测
+├── platform-adapters/    # 两层声明式 Agent 平台注册表与只读检测
 ├── modules/skills/       # Skills 拓扑扫描与模块入口
 ├── modules/feishu-bridge/ # Feishu/Codex 桥接、工作时间与服务生命周期
 ├── cli/                  # Commander + Ink 命令行

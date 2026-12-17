@@ -12,9 +12,10 @@
 | --- | --- | --- |
 | 查看版本或帮助 | `askx --version`、`askx --help` | [基础 API](./cli-base.md#命令-api) |
 | 检查平台和目录环境 | `askx doctor` | [doctor](./cli-base.md#askx-doctor) |
+| 管理内置与自定义 Agent 平台 | `askx platforms list` / `askx platforms add` | [platforms](./cli-skills.md#askx-platforms) |
 | 查看当前 Skill | `askx skills` | [skills](./cli-skills.md#askx-skills) |
 | 完整重新扫描 | `askx skills scan` | [scan](./cli-skills.md#askx-skills-scan) |
-| 从指定平台或文件夹导入 | `askx skills scan --platform claude` | [scan](./cli-skills.md#askx-skills-scan) |
+| 从指定已注册平台或目录导入 | `askx skills scan --platform claude` | [scan](./cli-skills.md#askx-skills-scan) |
 | 设置或恢复软链 | `askx skills link --platform claude` | [link](./cli-skills.md#askx-skills-link) |
 | 取消软链 | `askx skills unlink --platform claude` | [unlink](./cli-skills.md#askx-skills-unlink) |
 | 检查 Skill 和软链状态 | `askx skills status` | [status](./cli-skills.md#askx-skills-status) |
@@ -34,7 +35,7 @@
 | --- | --- |
 | `--json` | 输出纯 JSON，适合脚本读取。 |
 | `-y, --yes` | 对已经生成并签名的写入计划确认执行；不会跳过检测、冲突校验或回滚保护。 |
-| `-p, --platform <platform>` | 平台标识：`codex`、`claude`、`cursor`；支持逗号分隔或重复传入。 |
-| `-d, --directory <path>` | 自定义绝对目录；支持重复传入。 |
+| `-p, --platform <platform>` | 平台标识：支持内置（如 `codex`、`claude`、`cursor`、`antigravity`、`gemini`、`openclaw`、`windsurf`、`cline`、`opencode`、`agents`）及 `~/.askx/platforms.json` 中新增的自定义 slug；支持逗号分隔或重复传入。 |
+| `-d, --directory <path>` | 已注册平台的 Skills 目录路径（不再作为独立临时目录；新目录请先通过 `askx platforms add` 或 `platforms import` 注册）；支持重复传入。 |
 
 所有写操作遵循 `detect → plan → resolve → consent → apply → verify → rollback`。交互中取消或中断时，本次计划作废。
