@@ -814,13 +814,13 @@ onBeforeUnmount(() => {
             >
                 {{ activeItem.name }}，{{ index + 1 }} / {{ items.length }}
             </p>
-            <div class="absolute top-3.5 right-3.5 z-10 flex gap-2 md:top-6 md:right-6 md:gap-3">
+            <div class="absolute top-[max(0.875rem,env(safe-area-inset-top))] right-[max(0.875rem,env(safe-area-inset-right))] z-10 flex gap-2 md:top-6 md:right-6 md:gap-3">
                 <Button
                     v-if="canDownloadActive"
                     type="button"
                     variant="ghost"
                     size="icon"
-                    class="size-8 rounded-[10px] md:size-[38px] md:[&_svg]:size-[18px]"
+                    class="size-10 rounded-[10px] [&_svg]:size-[18px] md:size-[38px]"
                     :class="previewControlClass"
                     :aria-label="resolvedLabels.downloadOriginal"
                     :title="resolvedLabels.downloadOriginal"
@@ -833,7 +833,7 @@ onBeforeUnmount(() => {
                         type="button"
                         variant="ghost"
                         size="icon"
-                        class="size-8 rounded-[10px] md:size-[38px] md:[&_svg]:size-[18px]"
+                        class="size-10 rounded-[10px] [&_svg]:size-[18px] md:size-[38px]"
                         :class="previewControlClass"
                         :aria-label="resolvedLabels.close"
                         :title="resolvedLabels.close"
@@ -859,7 +859,7 @@ onBeforeUnmount(() => {
                     variant="ghost"
                     size="icon"
                     shape="pill"
-                    class="absolute top-1/2 left-2 z-20 size-9 -translate-y-1/2 aria-disabled:opacity-35 md:left-6 md:size-11"
+                    class="hidden absolute top-1/2 left-2 z-20 size-9 -translate-y-1/2 aria-disabled:opacity-35 md:left-6 md:inline-flex md:size-11"
                     :class="previewControlClass"
                     :aria-disabled="activeThumbnailIndex === 0"
                     :aria-label="resolvedLabels.prev"
@@ -882,8 +882,8 @@ onBeforeUnmount(() => {
                         <div
                             class="grid w-full min-w-0 grid-rows-[minmax(0,1fr)] place-items-center"
                             :class="items.length > 1
-                                ? 'h-[50dvh] max-h-[max(2rem,calc(100dvh-14rem))] max-w-[calc(100vw-6rem)] md:h-[48dvh] md:max-w-[80vw]'
-                                : 'h-[60dvh] max-w-[calc(100vw-2rem)] md:h-[56dvh] md:max-w-[80vw]'"
+                                ? 'h-[50dvh] max-h-[max(2rem,calc(100dvh-14rem))] max-w-[calc(100vw-1.5rem)] md:h-[48dvh] md:max-w-[80vw]'
+                                : 'h-[60dvh] max-w-[calc(100vw-1.5rem)] md:h-[56dvh] md:max-w-[80vw]'"
                         >
                             <p
                                 v-if="slide.offset === 0 && mediaError"
@@ -1006,7 +1006,7 @@ onBeforeUnmount(() => {
                     variant="ghost"
                     size="icon"
                     shape="pill"
-                    class="absolute top-1/2 right-2 z-20 size-9 -translate-y-1/2 aria-disabled:opacity-35 md:right-6 md:size-11"
+                    class="hidden absolute top-1/2 right-2 z-20 size-9 -translate-y-1/2 aria-disabled:opacity-35 md:right-6 md:inline-flex md:size-11"
                     :class="previewControlClass"
                     :aria-disabled="activeThumbnailIndex === items.length - 1"
                     :aria-label="resolvedLabels.next"
@@ -1020,7 +1020,7 @@ onBeforeUnmount(() => {
             <div
                 v-if="items.length > 1"
                 data-swipe-ignore
-                class="absolute inset-x-0 bottom-5 z-10 h-[88px] min-w-0"
+                class="absolute inset-x-0 bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-10 h-[88px] min-w-0"
             >
                 <ScrollArea
                     ref="thumbnailStrip"
