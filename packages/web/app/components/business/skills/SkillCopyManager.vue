@@ -12,7 +12,7 @@ import type {
     SkillPlatformId,
     SkillPlatformStatus,
 } from '@askx/module-skills/skill-types'
-import { skillPlatformPresentations } from '@/lib/skillPlatformPresentation'
+import { getSkillPlatformPresentation } from '@/lib/skillPlatformPresentation'
 
 /** 批量 Skill 同步弹窗属性。 */
 interface Props {
@@ -97,7 +97,9 @@ function folderName(path: string): string {
 
 /** 返回同步目标的用户可见名称。 */
 function targetLabel(target: SkillCopyTarget): string {
-    return target.kind === 'platform' ? skillPlatformPresentations[target.platform].name : folderName(target.path)
+    if (target.kind === 'folder') return folderName(target.path)
+    const matched = props.platforms.find(entry => entry.id === target.platform)
+    return getSkillPlatformPresentation(target.platform, matched?.name).name
 }
 
 /** 判断平台是否仍被 AskX 根目录软链占用。 */
@@ -414,10 +416,10 @@ watch(open, nextOpen => {
                             @click="togglePlatform(platform.id)"
                         >
                             <span class="grid size-10 shrink-0 place-items-center rounded-xl border bg-background shadow-sm"><Icon
-                                :name="skillPlatformPresentations[platform.id].icon"
+                                :name="getSkillPlatformPresentation(platform.id, platform.name).icon"
                                 class="size-5"
                             /></span>
-                            <span class="min-w-0 flex-1"><strong class="block truncate text-sm">{{ skillPlatformPresentations[platform.id].name }}</strong><span class="mt-1 block truncate font-mono text-[9px] text-muted-foreground">{{ platformUsesManagedLink(platform.id) ? t('skills.copyAlreadyLinked') : platform.skillsDir }}</span></span>
+                            <span class="min-w-0 flex-1"><strong class="block truncate text-sm">{{ getSkillPlatformPresentation(platform.id, platform.name).name }}</strong><span class="mt-1 block truncate font-mono text-[9px] text-muted-foreground">{{ platformUsesManagedLink(platform.id) ? t('skills.copyAlreadyLinked') : platform.skillsDir }}</span></span>
                             <Icon
                                 v-if="targetSelected({ kind: 'platform', platform: platform.id })"
                                 name="askx-status:check"

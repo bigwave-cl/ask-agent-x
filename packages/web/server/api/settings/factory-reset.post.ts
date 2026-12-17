@@ -12,7 +12,7 @@ const requestSchema = z.object({
 })
 
 /** 恢复初始状态后返回的共享设置。 */
-export default defineEventHandler(async (event) => {
+export default defineEventHandler(async event => {
     const input = requestSchema.parse(await readBody(event))
     const current = await settingsStore.read()
     if (current.revision !== input.revision) {
@@ -36,6 +36,9 @@ export default defineEventHandler(async (event) => {
             rm(join(dataDir, 'backups'), { recursive: true, force: true }),
             rm(join(dataDir, 'transactions'), { recursive: true, force: true }),
             rm(join(dataDir, 'skills-manifest.json'), { force: true }),
+            rm(join(dataDir, 'platforms.json'), { force: true }),
+            rm(join(dataDir, 'platforms.lock'), { force: true }),
+            rm(join(dataDir, 'skills.tx.lock'), { force: true }),
         ])
 
         const resetPlan = await settingsStore.createResetPlan()

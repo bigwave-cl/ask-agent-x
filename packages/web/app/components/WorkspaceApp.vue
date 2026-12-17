@@ -395,7 +395,7 @@ onBeforeUnmount(() => {
         <CsWorkspaceContent
             v-else-if="workspaceView === 'skills-x'"
             as="main"
-            class="grid min-h-svh content-start gap-8 pb-8 pt-20 lg:pb-12 lg:pt-16"
+            class="grid min-h-svh min-w-0 grid-cols-1 content-start gap-8 pb-8 pt-20 lg:pb-12 lg:pt-16"
         >
             <BusSkillsOnboarding
                 :settings="settings"

@@ -237,7 +237,7 @@ const visibleGroups = computed<SkillGroup[]>(() => {
                     :decision="groupDecision(group)"
                     :management-action="managementAction(group)"
                     :management-selected="managementSelected(group.id)"
-                    :custom-roots="report.customRoots"
+                    :platforms="report.platformStatuses"
                     @update:decision="emit('update-decision', group.id, $event)"
                     @update:management="emit('update-management', group.id, $event)"
                 />

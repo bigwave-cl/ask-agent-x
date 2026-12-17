@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import type { ManagedPlatformHealth, ManagedSkillHealth, ManagedSkillRecord, SkillPlatformStatus, SkillsScanReport, ManagedLocalSkillRecord } from '@askx/module-skills/skill-types'
+import type { ManagedPlatformHealth, ManagedSkillHealth, ManagedSkillRecord, SkillPlatformStatus, ManagedLocalSkillRecord } from '@askx/module-skills/skill-types'
+import type { SkillsUiVariant } from '@/composables/useSkillsUiVariant'
 import Tabs from '@/components/ui/tabs/Tabs.vue'
 import TabsList from '@/components/ui/tabs/TabsList.vue'
 import TabsTrigger from '@/components/ui/tabs/TabsTrigger.vue'
@@ -16,13 +17,13 @@ interface Props {
     platforms: SkillPlatformStatus[]
     /** 平台软链健康状态。 */
     platformHealth: ManagedPlatformHealth[]
-    /** 最新扫描报告。 */
-    report: SkillsScanReport
+    /** 当前页面布局风格。 */
+    variant?: SkillsUiVariant
     /** 是否存在其他写操作。 */
     busy: boolean
 }
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), { variant: 'orbital' })
 const emit = defineEmits<{ /** 打开添加 Skill 流程。 */ add: [], /** 资源更新完成。 */ updated: [] }>()
 const { t } = useI18n()
 /** 当前资源视图。 */
@@ -37,10 +38,15 @@ const sharedHealth = computed(() => {
 </script>
 
 <template>
-    <section class="grid gap-4">
+    <section class="grid min-w-0 grid-cols-1 gap-4">
         <Tabs
             v-model="activeTab"
-            class="rounded-[22px] bg-card/80 p-2 shadow-sm ring-1 ring-ds-border-subtle-5 backdrop-blur-sm"
+            class="min-w-0 max-w-full"
+            :class="variant === 'editorial'
+                ? 'border-b border-border bg-transparent pb-2'
+                : variant === 'bento'
+                    ? 'rounded-[22px] border bg-card p-2 shadow-sm'
+                    : 'rounded-[22px] bg-card/80 p-2 shadow-sm ring-1 ring-ds-border-subtle-5 backdrop-blur-sm'"
         >
             <TabsList
                 variant="segment"
@@ -52,21 +58,21 @@ const sharedHealth = computed(() => {
             >
                 <TabsTrigger
                     value="shared"
-                    class="px-4 data-active:!text-ds-text-brand sm:px-5"
+                    class="px-2.5 data-active:!text-ds-text-brand sm:px-4 md:px-5"
                 >
                     <Icon name="askx-objects:skills" />{{ t('skills.sharedSkillsTab') }}
                     <span class="rounded-full bg-ds-fill-bw-transparent-5 px-1.5 py-0.5 font-mono text-[10px] leading-none text-ds-text-helper">{{ sharedSkills.length }}</span>
                 </TabsTrigger>
                 <TabsTrigger
                     value="local"
-                    class="px-4 data-active:!text-ds-text-brand sm:px-5"
+                    class="px-2.5 data-active:!text-ds-text-brand sm:px-4 md:px-5"
                 >
                     <Icon name="askx-objects:file" />{{ t('skills.localSkillsTab') }}
                     <span class="rounded-full bg-ds-fill-bw-transparent-5 px-1.5 py-0.5 font-mono text-[10px] leading-none text-ds-text-helper">{{ localSkills.length }}</span>
                 </TabsTrigger>
                 <TabsTrigger
                     value="stats"
-                    class="px-4 data-active:!text-ds-text-brand sm:px-5"
+                    class="px-2.5 data-active:!text-ds-text-brand sm:px-4 md:px-5"
                 >
                     <Icon name="askx-objects:layers" />{{ t('skills.statsTab') }}
                 </TabsTrigger>
@@ -79,7 +85,7 @@ const sharedHealth = computed(() => {
             :health="sharedHealth"
             :platforms="platforms"
             :platform-health="platformHealth"
-            :report="report"
+            :variant="variant"
             :busy="busy"
             @add="emit('add')"
             @updated="emit('updated')"
@@ -91,7 +97,7 @@ const sharedHealth = computed(() => {
             :health="[]"
             :platforms="platforms"
             :platform-health="platformHealth"
-            :report="report"
+            :variant="variant"
             :busy="busy"
             @updated="emit('updated')"
         />

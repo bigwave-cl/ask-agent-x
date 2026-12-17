@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { SkillCustomScanRoot, SkillDecision, SkillGroup, SkillLocation, SkillManagementChoice } from '@askx/module-skills/skill-types'
+import type { SkillDecision, SkillGroup, SkillLocation, SkillManagementChoice, SkillPlatformStatus } from '@askx/module-skills/skill-types'
 import type { AskxIconName } from '@/lib/iconCatalog'
 import type { ResponsiveSelectOption } from '@/components/common/responsive-select/types'
 import { getSkillPlatformPresentation } from '@/lib/skillPlatformPresentation'
@@ -26,11 +26,11 @@ interface Props {
     managementAction?: SkillManagementChoice['action'] | undefined
     /** 是否已选择在保存时执行版本管理动作。 */
     managementSelected: boolean
-    /** 用户选择的额外扫描根目录。 */
-    customRoots: SkillCustomScanRoot[]
+    /** 本次扫描涉及的平台元数据。 */
+    platforms?: SkillPlatformStatus[]
 }
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), { platforms: () => [] })
 const emit = defineEmits<{
     /** 更新当前分组决策。 */ 'update:decision': [value: SkillDecision]
     /** 更新当前分组版本管理选择。 */ 'update:management': [value: SkillManagementChoice['action'] | undefined]
@@ -92,30 +92,29 @@ function updateImportScope(scope: 'shared' | 'local'): void {
     emit('update:decision', { ...props.decision, scope })
 }
 
+/** 查找扫描位置对应的平台元数据。 */
+function matchedPlatform(location: SkillLocation): SkillPlatformStatus | undefined {
+    return props.platforms.find(platform => platform.id === location.platform)
+}
+
+/** 返回位置来源的本地品牌展示信息。 */
+function locationPresentation(location: SkillLocation) {
+    return getSkillPlatformPresentation(location.platform, matchedPlatform(location)?.name)
+}
+
 /** 返回位置来源的本地化名称。 */
 function locationSourceName(location: SkillLocation): string {
-    if (location.platform !== 'custom') return getSkillPlatformPresentation(location.platform).name
-    return findCustomRoot(location)?.name ?? t('skills.customFolderSource')
+    return locationPresentation(location).name
 }
 
 /**
- * 查找自选扫描位置对应的根目录。
+ * 返回自选或单 Skill 来源需要展示的完整路径。
  * @param location Skill 扫描位置。
- * @returns 对应的自选根目录，非自选来源或数据缺失时返回 undefined。
- */
-function findCustomRoot(location: SkillLocation): SkillCustomScanRoot | undefined {
-    if (location.platform !== 'custom') return undefined
-    return props.customRoots.find(root => root.id === location.customRootId)
-}
-
-/**
- * 返回自选来源需要展示的完整路径。
- * @param location Skill 扫描位置。
- * @returns 自选根目录路径，普通平台来源返回 undefined。
+ * @returns 自定义平台或单 Skill 根目录路径，标准内置目录返回 undefined。
  */
 function locationSourcePath(location: SkillLocation): string | undefined {
-    if (location.platform !== 'custom') return undefined
-    return findCustomRoot(location)?.path ?? location.path
+    if (matchedPlatform(location)?.source === 'user' || location.isRootSkill) return location.path
+    return undefined
 }
 
 /**
@@ -133,7 +132,8 @@ function findLocation(locationId: string | undefined): SkillLocation | undefined
  * @returns 平台或本地文件夹图标。
  */
 function renameSourceIcon(locationId: string): AskxIconName {
-    return getSkillPlatformPresentation(findLocation(locationId)?.platform ?? 'custom').icon
+    const location = findLocation(locationId)
+    return location ? locationPresentation(location).icon : 'askx-objects:agent'
 }
 
 /**
@@ -208,7 +208,7 @@ function selectCanonical(kind: 'adopt' | 'merge'): void {
 function selectReplacement(sourceLocationId: string): void {
     renameSourceId.value = sourceLocationId
     const targetLocationIds = props.group.locations
-        .filter(location => location.id !== sourceLocationId && location.platform !== 'custom')
+        .filter(location => location.id !== sourceLocationId && !location.isRootSkill)
         .map(location => location.id)
     emit('update:decision', targetLocationIds.length
         ? { kind: 'replace', sourceLocationId, targetLocationIds }
@@ -254,7 +254,7 @@ watch(renameSourceId, locationId => {
                     :title="locationSourcePath(location)"
                 >
                     <Icon
-                        :name="getSkillPlatformPresentation(location.platform).icon"
+                        :name="locationPresentation(location).icon"
                         class="size-3 shrink-0"
                         aria-hidden="true"
                     />
@@ -378,7 +378,7 @@ watch(renameSourceId, locationId => {
                     @click="selectReplacement(location.id)"
                 >
                     <span class="flex items-center gap-1.5"><Icon
-                        :name="getSkillPlatformPresentation(location.platform).icon"
+                        :name="locationPresentation(location).icon"
                         class="size-4 shrink-0"
                         aria-hidden="true"
                     /><strong class="block truncate">{{ location.name }}</strong></span>
@@ -450,7 +450,7 @@ watch(renameSourceId, locationId => {
                                     class="flex min-w-0 items-center gap-2 text-left"
                                 >
                                     <Icon
-                                        :name="getSkillPlatformPresentation(selectedRenameSource.platform).icon"
+                                        :name="locationPresentation(selectedRenameSource).icon"
                                         class="size-4 shrink-0 text-foreground"
                                         aria-hidden="true"
                                     />

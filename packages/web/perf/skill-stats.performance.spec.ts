@@ -30,8 +30,11 @@ async function installSkillsFixtures(page: import('@playwright/test').Page): Pro
     let statsRequestCount = 0
     const platform = {
         id: 'claude',
+        source: 'builtin',
+        overridden: false,
         name: 'Claude Code',
         skillsDir: '/tmp/.claude/skills',
+        layout: 'flat-with-local-subdir',
         installed: true,
         skillsDirExists: true,
         linkSupported: true,
@@ -53,19 +56,17 @@ async function installSkillsFixtures(page: import('@playwright/test').Page): Pro
         localSkillsDir: '/tmp/.askx/local-skills',
         systemSkillHealth: 'ready',
         platforms: [platform],
+        enabledPlatforms: ['claude'],
         managedSkills: [],
         localSkills: [],
         managedHealth: [],
-        customRoots: [],
-        platformBindings: [],
-        customLinkBindings: [],
+        endpointBindings: [],
         platformHealth: [{ platform: 'claude', status: 'pending', connected: false, issues: [] }],
     } }))
     await page.route('**/api/skills/scan', route => route.fulfill({ json: {
         scannedAt: '2026-08-05T00:00:00.000Z',
         platforms: ['claude'],
         platformStatuses: [platform],
-        customRoots: [],
         locations: [],
         groups: [],
         fingerprint: 'fixture',

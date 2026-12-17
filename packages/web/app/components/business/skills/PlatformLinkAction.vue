@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import type { PlatformLinkPlan } from '@askx/module-skills/skill-types'
-import { skillPlatformPresentations } from '@/lib/skillPlatformPresentation'
+import type { EndpointLinkPlan } from '@askx/module-skills/skill-types'
+import { getSkillPlatformPresentation } from '@/lib/skillPlatformPresentation'
 
-/** 平台软链确认弹层属性。 */
+/** 统一接入端软链确认弹层属性。 */
 interface Props {
     /** 是否打开确认弹层。 */
     open: boolean
     /** 后端生成的可授权计划。 */
-    plan: PlatformLinkPlan | null
+    plan: EndpointLinkPlan | null
     /** 是否正在应用计划。 */
     busy?: boolean
 }
@@ -22,15 +22,35 @@ const emit = defineEmits<{
 const { t } = useI18n()
 
 /** 当前平台展示名称。 */
-const platformName = computed(() => props.plan ? skillPlatformPresentations[props.plan.platform].name : '')
+const platformName = computed(() => props.plan ? getSkillPlatformPresentation(props.plan.platform, props.plan.name).name : '')
 /** 当前确认标题。 */
-const title = computed(() => props.plan?.action === 'resume'
-    ? t('skills.resumePlatformLinkTitle', { platform: platformName.value })
-    : t('skills.suspendPlatformLinkTitle', { platform: platformName.value }))
+const title = computed(() => {
+    if (!props.plan) return ''
+    if (props.plan.action === 'delete') return t('skills.deleteEndpointLinkTitle', { name: platformName.value })
+    return props.plan.action === 'resume'
+        ? t('skills.resumePlatformLinkTitle', { platform: platformName.value })
+        : t('skills.suspendPlatformLinkTitle', { platform: platformName.value })
+})
 /** 当前操作说明。 */
-const description = computed(() => props.plan?.action === 'resume'
-    ? t('skills.resumePlatformLinkDescription')
-    : t('skills.suspendPlatformLinkDescription'))
+const description = computed(() => {
+    if (!props.plan) return ''
+    if (props.plan.action === 'delete') return t('skills.deleteEndpointLinkDescription')
+    return props.plan.action === 'resume'
+        ? t('skills.resumePlatformLinkDescription')
+        : t('skills.suspendPlatformLinkDescription')
+})
+/** 动作辅助说明。 */
+const actionHint = computed(() => {
+    if (!props.plan) return ''
+    if (props.plan.action === 'delete') return t('skills.deleteEndpointLinkHint')
+    return props.plan.action === 'resume' ? t('skills.resumePlatformLinkHint') : t('skills.suspendPlatformLinkHint')
+})
+/** 确认按钮文案。 */
+const confirmButtonLabel = computed(() => {
+    if (props.busy) return t('skills.savingPlatformLinkAction')
+    if (props.plan?.action === 'delete') return t('skills.deleteEndpointLink')
+    return props.plan?.action === 'resume' ? t('skills.resumePlatformLink') : t('skills.suspendPlatformLink')
+})
 </script>
 
 <template>
@@ -63,14 +83,14 @@ const description = computed(() => props.plan?.action === 'resume'
             <div class="flex items-center gap-3 rounded-2xl border bg-muted/25 p-4">
                 <span class="grid size-11 shrink-0 place-items-center rounded-xl border bg-card shadow-sm">
                     <Icon
-                        :name="skillPlatformPresentations[plan.platform].icon"
+                        :name="getSkillPlatformPresentation(plan.platform, plan.name).icon"
                         class="size-5"
                         aria-hidden="true"
                     />
                 </span>
                 <div class="min-w-0">
                     <strong class="block text-sm">{{ platformName }}</strong>
-                    <span class="mt-1 block text-xs text-muted-foreground">{{ plan.action === 'resume' ? t('skills.resumePlatformLinkHint') : t('skills.suspendPlatformLinkHint') }}</span>
+                    <span class="mt-1 block text-xs text-muted-foreground">{{ actionHint }}</span>
                 </div>
             </div>
             <dl class="grid gap-3 rounded-2xl border p-4 text-xs">
@@ -107,15 +127,16 @@ const description = computed(() => props.plan?.action === 'resume'
                 {{ t('skills.cancelPlatformLinkAction') }}
             </Button>
             <Button
+                :variant="plan?.action === 'delete' ? 'destructive' : 'default'"
                 :disabled="busy || !plan"
                 @click="emit('confirm')"
             >
                 <Icon
-                    :name="plan?.action === 'resume' ? 'askx-actions:refresh' : 'askx-status:prohibited'"
+                    :name="plan?.action === 'delete' ? 'askx-actions:delete' : plan?.action === 'resume' ? 'askx-actions:refresh' : 'askx-status:prohibited'"
                     :class="['size-4', { 'animate-spin': busy && plan?.action === 'resume' }]"
                     aria-hidden="true"
                 />
-                {{ busy ? t('skills.savingPlatformLinkAction') : plan?.action === 'resume' ? t('skills.resumePlatformLink') : t('skills.suspendPlatformLink') }}
+                {{ confirmButtonLabel }}
             </Button>
         </template>
     </CsResponsiveOverlayDialogDrawer>

@@ -1,50 +1,53 @@
 <script setup lang="ts">
-import { MAX_CUSTOM_SKILL_DIRECTORIES } from '@askx/module-skills/skill-types'
-import type { CustomLinkAction, ManagedCustomLinkBinding, PlatformLinkAction, SkillPlatformId, SkillsBootstrap } from '@askx/module-skills/skill-types'
-import { skillPlatformPresentations } from '@/lib/skillPlatformPresentation'
+import type {
+    SkillPlatformId,
+    SkillPlatformStatus,
+    SkillsBootstrap,
+} from '@askx/module-skills/skill-types'
+import type { SkillsUiVariant } from '@/composables/useSkillsUiVariant'
+import { getSkillPlatformPresentation } from '@/lib/skillPlatformPresentation'
 
 /** Skills 管理页总览属性。 */
 interface Props {
     /** Skills 初始化和平台状态。 */
     bootstrap: SkillsBootstrap
-    /** 共享设置中的管理平台。 */
+    /** 当前启用的管理平台列表。 */
     configuredPlatforms: SkillPlatformId[]
+    /** 当前激活的页面布局与美学版本。 */
+    variant?: SkillsUiVariant
     /** 是否正在读取或扫描。 */
     busy?: boolean
 }
 
-const props = withDefaults(defineProps<Props>(), { busy: false })
+const props = withDefaults(defineProps<Props>(), {
+    variant: 'orbital',
+    busy: false,
+})
+
 const emit = defineEmits<{
     /** 打开初始化或重新扫描流程。 */
     action: []
-    /** 只扫描并导入指定平台。 */
-    'platform-action': [platform: SkillPlatformId]
-    /** 为尚未接入的平台创建受管根目录软链。 */
-    'platform-bind': [platform: SkillPlatformId]
-    /** 停用或恢复指定平台的受管根目录软链。 */
-    'platform-link-action': [platform: SkillPlatformId, action: PlatformLinkAction]
-    /** 取消、恢复或删除指定自定义目录软链。 */
-    'custom-link-action': [bindingId: string, action: CustomLinkAction]
+    /** 打开完整平台管理弹窗。 */
+    'open-platform-manager': []
+    /** 直接打开新增 Agent 平台弹窗。 */
+    'add-platform': []
 }>()
-const { t } = useI18n()
 
-/** 兼容旧版启动数据的统一源路径回退。 */
+const { t } = useI18n()
+const toast = useToast()
+
+/** 统一源目录绝对路径。 */
 const canonicalSkillsDir = computed(() => props.bootstrap.canonicalSkillsDir || '~/.askx/skills')
 
-/** 判断平台是否已被当前 manifest 纳入管理。 */
-function isConfigured(platform: SkillPlatformId): boolean {
-    return (props.bootstrap.platformBindings ?? []).some(binding => binding.platform === platform)
-}
-
-/** 判断平台根目录绑定当前是否健康。 */
-function isConnected(platform: SkillPlatformId): boolean {
-    return (props.bootstrap.platformHealth ?? []).some(health => health.platform === platform && health.connected)
+/** 判断平台是否已被当前 manifest 纳入绑定。 */
+function isBound(platform: SkillPlatformId): boolean {
+    return (props.bootstrap.endpointBindings ?? []).some(binding => binding.platform === platform)
 }
 
 /** 返回平台最新的接入状态。 */
 function connectionStatus(platform: SkillPlatformId): 'connected' | 'suspended' | 'failed' | 'broken' | 'pending' {
     return props.bootstrap.platformHealth.find(health => health.platform === platform)?.status
-      ?? (isConfigured(platform) ? 'broken' : 'pending')
+      ?? (isBound(platform) ? 'broken' : 'pending')
 }
 
 /** 返回平台当前根目录代理状态文案。 */
@@ -58,226 +61,537 @@ function connectionLabel(platform: SkillPlatformId): string {
     return t('skills.unconfigured')
 }
 
-/** 返回平台导入操作文案。 */
-function platformActionLabel(platform: SkillPlatformId): string {
-    return ['failed', 'broken'].includes(connectionStatus(platform)) ? t('skills.retryPlatformImport') : t('skills.importPlatform')
+/** 返回连接状态小圆点语义颜色类名。 */
+function statusDotClass(platform: SkillPlatformId): string {
+    const status = connectionStatus(platform)
+    if (status === 'connected') return 'bg-success'
+    if (status === 'suspended') return 'bg-warning'
+    if (status === 'failed' || status === 'broken') return 'bg-destructive'
+    return 'bg-muted-foreground/45'
 }
 
-/** 返回受管平台当前可执行的软链状态操作。 */
-function platformLinkAction(platform: SkillPlatformId): PlatformLinkAction {
-    return connectionStatus(platform) === 'suspended' ? 'resume' : 'suspend'
-}
+/** 已绑定的接入平台列表，按健康与连接状态排序。 */
+const boundPlatforms = computed<SkillPlatformStatus[]>(() => {
+    const rank = (status: ReturnType<typeof connectionStatus>): number => {
+        if (status === 'connected') return 0
+        if (status === 'broken' || status === 'failed') return 1
+        return 2
+    }
+    return props.bootstrap.platforms
+        .filter(entry => isBound(entry.id))
+        .sort((left, right) => rank(connectionStatus(left.id)) - rank(connectionStatus(right.id)))
+})
 
-/** 返回自定义目录绑定当前可执行的软链状态操作。 */
-function customLinkAction(binding: ManagedCustomLinkBinding): Exclude<CustomLinkAction, 'delete'> {
-    return binding.suspendedAt ? 'resume' : 'suspend'
+/** 当前正常接入的平台数。 */
+const connectedCount = computed(() =>
+    boundPlatforms.value.filter(entry => connectionStatus(entry.id) === 'connected').length,
+)
+
+/** 主页图标区折叠展示的最多图标数。 */
+const MAX_VISIBLE_DOCK_ICONS = 6
+
+const visibleBoundPlatforms = computed(() => boundPlatforms.value.slice(0, MAX_VISIBLE_DOCK_ICONS))
+const overflowBoundCount = computed(() => Math.max(0, boundPlatforms.value.length - MAX_VISIBLE_DOCK_ICONS))
+
+const sharedSkillCount = computed(() =>
+    props.bootstrap.managedSkills.filter(skill => skill.kind !== 'system').length,
+)
+const localSkillCount = computed(() => (props.bootstrap.localSkills ?? []).length)
+
+/** 复制统一源目录路径到剪贴板。 */
+async function copyCanonicalPath(): Promise<void> {
+    if (await useCopyText(canonicalSkillsDir.value)) {
+        toast.success(t('skills.canonicalPathCopied'))
+    }
 }
 </script>
 
 <template>
-    <section class="relative overflow-hidden rounded-[28px] border bg-card shadow-sm">
-        <div class="pointer-events-none absolute inset-x-0 top-0 h-40 bg-gradient-to-br from-primary/12 via-primary/4 to-transparent" />
-        <div class="relative grid gap-6 p-5 sm:p-7 lg:grid-cols-[minmax(0,1fr)_minmax(31rem,0.9fr)] lg:items-stretch">
-            <div class="flex min-w-0 flex-col justify-between rounded-2xl border bg-background/85 p-5 shadow-sm backdrop-blur sm:p-6">
-                <div class="flex items-start justify-between gap-4">
-                    <div>
-                        <span class="text-[10px] font-medium uppercase tracking-[0.18em] text-primary">{{ t('skills.canonicalEyebrow') }}</span>
-                        <h2 class="mt-2 text-xl font-semibold tracking-[-0.03em]">
-                            {{ t('skills.canonicalTitle') }}
-                        </h2>
-                    </div>
-                    <Badge :variant="bootstrap.initialized ? 'secondary' : 'outline'">
-                        <span
-                            class="size-1.5 rounded-full"
-                            :class="bootstrap.initialized ? 'bg-success' : 'bg-warning'"
+    <!-- 版本一：精密控制轨道风（单条水平仪表控制台 + 已接入图标折叠坞） -->
+    <section
+        v-if="variant === 'orbital'"
+        data-skills-variant="orbital"
+        class="relative overflow-hidden rounded-[24px] border border-ds-border-subtle-10 bg-card/90 shadow-sm backdrop-blur-sm"
+    >
+        <div class="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-br from-ds-fill-brand-transparent-10 via-ds-fill-brand-transparent-5 to-transparent" />
+        <div
+            class="pointer-events-none absolute inset-0 opacity-20 [background-image:radial-gradient(circle,color-mix(in_srgb,var(--foreground)_22%,transparent)_0.7px,transparent_0.8px)] [background-size:20px_20px] [mask-image:linear-gradient(to_bottom,black,transparent_78%)]"
+            aria-hidden="true"
+        />
+
+        <div class="relative grid min-w-0 grid-cols-1 gap-5 p-5 sm:p-6 lg:grid-cols-[minmax(0,1.05fr)_auto_minmax(0,1fr)] lg:items-center lg:gap-6">
+            <!-- 左侧：统一源状态与路径 -->
+            <div class="grid min-w-0 grid-cols-1 gap-3">
+                <div class="flex flex-wrap items-center gap-2.5">
+                    <span class="grid size-9 shrink-0 place-items-center rounded-xl bg-ds-fill-brand-transparent-10 text-ds-text-brand">
+                        <Icon
+                            name="askx-objects:file"
+                            class="size-4.5"
+                            aria-hidden="true"
                         />
-                        {{ bootstrap.initialized ? t('skills.initialized') : t('skills.notInitialized') }}
-                    </Badge>
-                </div>
-                <div class="mt-8 flex min-w-0 items-center gap-3 rounded-2xl border bg-muted/25 p-4">
-                    <span class="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary"><Icon
-                        name="askx-objects:file"
-                        class="size-4"
-                    /></span>
+                    </span>
                     <div class="min-w-0">
-                        <span class="block text-xs text-muted-foreground">{{ t('skills.storagePath') }}</span><code
-                            class="mt-1 block truncate font-mono text-xs font-medium"
-                            :title="canonicalSkillsDir"
-                        >{{ canonicalSkillsDir }}</code>
+                        <span class="block font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-ds-text-brand">{{ t('skills.canonicalEyebrow') }}</span>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <h2 class="text-base font-semibold tracking-[-0.02em] sm:text-lg">
+                                {{ t('skills.canonicalTitle') }}
+                            </h2>
+                            <Badge :variant="bootstrap.initialized ? 'secondary' : 'outline'">
+                                <span
+                                    class="size-1.5 rounded-full"
+                                    :class="bootstrap.initialized ? 'bg-success animate-node-pulse' : 'bg-warning'"
+                                />
+                                {{ bootstrap.initialized ? t('skills.initialized') : t('skills.notInitialized') }}
+                            </Badge>
+                        </div>
                     </div>
                 </div>
-                <div class="mt-5 flex flex-col gap-3">
-                    <p class="max-w-xl text-xs leading-5 text-muted-foreground">
-                        {{ bootstrap.initialized ? t('skills.canonicalReadyHint') : t('skills.canonicalPendingHint') }}
-                    </p>
-                    <div
-                        v-if="!bootstrap.initialized"
-                        class="flex justify-end"
+
+                <div class="flex min-w-0 flex-wrap items-center gap-2">
+                    <button
+                        type="button"
+                        class="group flex min-w-0 max-w-full items-center gap-2 rounded-xl border bg-background/85 px-3 py-2 text-left transition hover:border-primary/40 hover:bg-background"
+                        :title="t('skills.copyCanonicalPath')"
+                        data-testid="copy-canonical-path-btn"
+                        @click="copyCanonicalPath"
                     >
+                        <code class="min-w-0 truncate font-mono text-xs text-foreground">{{ canonicalSkillsDir }}</code>
+                        <Icon
+                            name="askx-actions:copy"
+                            class="size-3.5 shrink-0 text-muted-foreground transition group-hover:text-primary"
+                            aria-hidden="true"
+                        />
+                    </button>
+                </div>
+
+                <p class="text-xs leading-5 text-muted-foreground">
+                    {{ bootstrap.initialized ? t('skills.canonicalReadyHint') : t('skills.canonicalPendingHint') }}
+                </p>
+            </div>
+
+            <div
+                class="hidden h-20 w-px bg-border lg:block"
+                aria-hidden="true"
+            />
+
+            <!-- 右侧：仅折叠展示已接入平台图标 + 管理平台入口 -->
+            <div class="flex min-w-0 flex-col justify-between gap-4 border-t pt-4 lg:border-t-0 lg:pt-0">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                        <strong class="text-sm font-semibold">{{ t('skills.connectedEndpointsTitle') }}</strong>
+                        <Badge
+                            variant="outline"
+                            class="font-mono text-[11px] tabular-nums"
+                        >
+                            {{ connectedCount }} / {{ bootstrap.platforms.length }}
+                        </Badge>
+                    </div>
+                    <Button
+                        :size="36"
+                        variant="outline"
+                        :disabled="busy"
+                        data-testid="open-platform-manager-btn"
+                        @click="emit('open-platform-manager')"
+                    >
+                        <Icon name="askx-actions:settings" />
+                        {{ t('skills.managePlatforms') }}
+                    </Button>
+                </div>
+
+                <TooltipProvider :delay-duration="120">
+                    <div class="flex flex-wrap items-center gap-2.5">
+                        <template v-if="visibleBoundPlatforms.length">
+                            <Tooltip
+                                v-for="platform in visibleBoundPlatforms"
+                                :key="platform.id"
+                            >
+                                <TooltipTrigger as-child>
+                                    <button
+                                        type="button"
+                                        class="relative grid size-11 shrink-0 place-items-center rounded-2xl border bg-background/90 text-foreground shadow-xs transition duration-150 hover:-translate-y-0.5 hover:border-primary/55 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                        :data-connected-platform-icon="platform.id"
+                                        :aria-label="`${getSkillPlatformPresentation(platform.id, platform.name).name} · ${connectionLabel(platform.id)}`"
+                                        @click="emit('open-platform-manager')"
+                                    >
+                                        <Icon
+                                            :name="getSkillPlatformPresentation(platform.id, platform.name).icon"
+                                            class="size-5"
+                                            aria-hidden="true"
+                                        />
+                                        <span
+                                            class="absolute -right-0.5 -top-0.5 size-2.5 rounded-full ring-2 ring-card"
+                                            :class="statusDotClass(platform.id)"
+                                        />
+                                    </button>
+                                </TooltipTrigger>
+                                <TooltipContent
+                                    side="top"
+                                    :side-offset="8"
+                                >
+                                    <div class="grid gap-0.5 text-xs">
+                                        <strong class="font-semibold">{{ getSkillPlatformPresentation(platform.id, platform.name).name }}</strong>
+                                        <span>{{ connectionLabel(platform.id) }}</span>
+                                        <span class="font-mono text-[10px] opacity-80">{{ platform.skillsDir }}</span>
+                                    </div>
+                                </TooltipContent>
+                            </Tooltip>
+
+                            <button
+                                v-if="overflowBoundCount > 0"
+                                type="button"
+                                class="grid h-11 min-w-11 shrink-0 place-items-center rounded-2xl border border-dashed bg-muted/40 px-2.5 font-mono text-xs font-semibold text-muted-foreground transition hover:border-primary/50 hover:text-foreground"
+                                @click="emit('open-platform-manager')"
+                            >
+                                +{{ overflowBoundCount }}
+                            </button>
+                        </template>
+
+                        <button
+                            v-else
+                            type="button"
+                            class="flex min-h-11 flex-1 items-center justify-between gap-3 rounded-2xl border border-dashed bg-background/60 px-3.5 py-2 text-left text-xs text-muted-foreground transition hover:border-primary/45 hover:text-foreground"
+                            @click="bootstrap.initialized ? emit('open-platform-manager') : emit('action')"
+                        >
+                            <span>{{ t('skills.noConnectedEndpointsHint', { total: bootstrap.platforms.length }) }}</span>
+                            <Icon
+                                name="askx-navigation:arrow-right"
+                                class="size-3.5 shrink-0"
+                            />
+                        </button>
+
                         <Button
-                            :size="40"
+                            v-if="!bootstrap.initialized"
+                            :size="36"
                             :disabled="busy"
-                            class="shrink-0"
                             @click="emit('action')"
                         >
                             <Icon name="askx-actions:adjust" />
                             {{ t('skills.startSetup') }}
                         </Button>
                     </div>
+                </TooltipProvider>
+            </div>
+        </div>
+    </section>
+
+    <!-- 版本二：瑞士极简排版风（去冗余框线、锐利 1px 分割与强排版比例） -->
+    <section
+        v-else-if="variant === 'editorial'"
+        data-skills-variant="editorial"
+        class="border-y border-border/90 bg-transparent py-6"
+    >
+        <div class="grid min-w-0 grid-cols-1 gap-7 lg:grid-cols-[minmax(0,1.1fr)_1px_minmax(0,0.9fr)] lg:items-start lg:gap-8">
+            <div class="grid min-w-0 grid-cols-1 gap-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">01 // {{ t('skills.canonicalTitle') }}</span>
+                    <span
+                        class="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium"
+                        :class="bootstrap.initialized ? 'text-success' : 'text-warning'"
+                    >
+                        <span
+                            class="size-1.5 rounded-full bg-current"
+                        />
+                        {{ bootstrap.initialized ? t('skills.initialized') : t('skills.notInitialized') }}
+                    </span>
+                </div>
+
+                <button
+                    type="button"
+                    class="group flex min-w-0 items-center justify-between gap-3 border-b border-border/80 pb-2.5 text-left transition hover:border-primary"
+                    :title="t('skills.copyCanonicalPath')"
+                    data-testid="copy-canonical-path-btn"
+                    @click="copyCanonicalPath"
+                >
+                    <code class="min-w-0 truncate font-mono text-sm font-semibold tracking-tight text-foreground sm:text-base">{{ canonicalSkillsDir }}</code>
+                    <Icon
+                        name="askx-actions:copy"
+                        class="size-4 shrink-0 text-muted-foreground transition group-hover:text-primary"
+                        aria-hidden="true"
+                    />
+                </button>
+
+                <p class="max-w-xl text-xs leading-5 text-muted-foreground">
+                    {{ bootstrap.initialized ? t('skills.canonicalReadyHint') : t('skills.canonicalPendingHint') }}
+                </p>
+            </div>
+
+            <div
+                class="hidden h-full w-px bg-border/80 lg:block"
+                aria-hidden="true"
+            />
+
+            <div class="grid min-w-0 grid-cols-1 gap-3.5 border-t border-border/80 pt-5 lg:border-t-0 lg:pt-0">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                        02 // {{ t('skills.connectedEndpointsTitle') }} ({{ connectedCount }}/{{ bootstrap.platforms.length }})
+                    </span>
+                    <button
+                        type="button"
+                        class="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-primary underline-offset-4 transition hover:underline disabled:opacity-50"
+                        :disabled="busy"
+                        data-testid="open-platform-manager-btn"
+                        @click="emit('open-platform-manager')"
+                    >
+                        <Icon
+                            name="askx-actions:settings"
+                            class="size-3.5"
+                            aria-hidden="true"
+                        />
+                        <span>{{ t('skills.managePlatforms') }}</span>
+                        <Icon
+                            name="askx-navigation:arrow-right"
+                            class="size-3"
+                            aria-hidden="true"
+                        />
+                    </button>
+                </div>
+
+                <TooltipProvider :delay-duration="120">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <template v-if="visibleBoundPlatforms.length">
+                            <Tooltip
+                                v-for="platform in visibleBoundPlatforms"
+                                :key="platform.id"
+                            >
+                                <TooltipTrigger as-child>
+                                    <button
+                                        type="button"
+                                        class="relative grid size-10 shrink-0 place-items-center rounded-md border border-border bg-background transition hover:border-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                        :data-connected-platform-icon="platform.id"
+                                        :aria-label="`${getSkillPlatformPresentation(platform.id, platform.name).name} · ${connectionLabel(platform.id)}`"
+                                        @click="emit('open-platform-manager')"
+                                    >
+                                        <Icon
+                                            :name="getSkillPlatformPresentation(platform.id, platform.name).icon"
+                                            class="size-4.5"
+                                            aria-hidden="true"
+                                        />
+                                        <span
+                                            class="absolute inset-x-1.5 bottom-0.5 h-[2px] rounded-full"
+                                            :class="statusDotClass(platform.id)"
+                                        />
+                                    </button>
+                                </TooltipTrigger>
+                                <TooltipContent
+                                    side="top"
+                                    :side-offset="8"
+                                >
+                                    <div class="grid gap-0.5 text-xs">
+                                        <strong>{{ getSkillPlatformPresentation(platform.id, platform.name).name }}</strong>
+                                        <span>{{ connectionLabel(platform.id) }}</span>
+                                    </div>
+                                </TooltipContent>
+                            </Tooltip>
+
+                            <button
+                                v-if="overflowBoundCount > 0"
+                                type="button"
+                                class="grid h-10 min-w-10 shrink-0 place-items-center rounded-md border border-dashed px-2 font-mono text-xs text-muted-foreground hover:border-foreground hover:text-foreground"
+                                @click="emit('open-platform-manager')"
+                            >
+                                +{{ overflowBoundCount }}
+                            </button>
+                        </template>
+
+                        <button
+                            v-else
+                            type="button"
+                            class="flex min-h-10 flex-1 items-center justify-between gap-2 rounded-md border border-dashed px-3 text-xs text-muted-foreground transition hover:border-foreground hover:text-foreground"
+                            @click="bootstrap.initialized ? emit('open-platform-manager') : emit('action')"
+                        >
+                            <span>{{ t('skills.noConnectedEndpointsHint', { total: bootstrap.platforms.length }) }}</span>
+                            <Icon
+                                name="askx-navigation:arrow-right"
+                                class="size-3.5"
+                            />
+                        </button>
+
+                        <Button
+                            v-if="!bootstrap.initialized"
+                            variant="outline"
+                            :size="36"
+                            class="rounded-md"
+                            :disabled="busy"
+                            @click="emit('action')"
+                        >
+                            {{ t('skills.startSetup') }}
+                        </Button>
+                    </div>
+                </TooltipProvider>
+            </div>
+        </div>
+    </section>
+
+    <!-- 版本三：空间 Bento 画廊风（三模块不对称 Bento 矩阵） -->
+    <section
+        v-else
+        data-skills-variant="bento"
+        class="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-12"
+    >
+        <!-- Bento 1：统一源主卡 -->
+        <article class="relative flex min-w-0 flex-col justify-between gap-4 overflow-hidden rounded-[26px] border bg-gradient-to-br from-ds-fill-brand-transparent-10 via-card to-card p-5 shadow-sm sm:p-6 lg:col-span-5">
+            <div class="flex items-start justify-between gap-3">
+                <div class="flex items-center gap-3">
+                    <span class="grid size-11 shrink-0 place-items-center rounded-2xl bg-ds-brand-default text-ds-text-inverse shadow-sm">
+                        <Icon
+                            name="askx-objects:skills"
+                            class="size-5"
+                            aria-hidden="true"
+                        />
+                    </span>
+                    <div>
+                        <span class="block text-[10px] font-semibold uppercase tracking-[0.16em] text-ds-text-brand">{{ t('skills.canonicalEyebrow') }}</span>
+                        <h2 class="text-lg font-semibold tracking-[-0.02em]">
+                            {{ t('skills.canonicalTitle') }}
+                        </h2>
+                    </div>
+                </div>
+                <Badge :variant="bootstrap.initialized ? 'secondary' : 'outline'">
+                    <span
+                        class="size-1.5 rounded-full"
+                        :class="bootstrap.initialized ? 'bg-success' : 'bg-warning'"
+                    />
+                    {{ bootstrap.initialized ? t('skills.initialized') : t('skills.notInitialized') }}
+                </Badge>
+            </div>
+
+            <button
+                type="button"
+                class="group flex min-w-0 items-center justify-between gap-2 rounded-2xl border bg-background/85 px-3.5 py-2.5 text-left transition hover:border-primary/45"
+                :title="t('skills.copyCanonicalPath')"
+                data-testid="copy-canonical-path-btn"
+                @click="copyCanonicalPath"
+            >
+                <code class="min-w-0 truncate font-mono text-xs font-medium">{{ canonicalSkillsDir }}</code>
+                <Icon
+                    name="askx-actions:copy"
+                    class="size-3.5 shrink-0 text-muted-foreground transition group-hover:text-primary"
+                />
+            </button>
+
+            <p class="text-xs leading-5 text-muted-foreground">
+                {{ bootstrap.initialized ? t('skills.canonicalReadyHint') : t('skills.canonicalPendingHint') }}
+            </p>
+        </article>
+
+        <!-- Bento 2：已接入平台图标簇 -->
+        <article class="flex min-w-0 flex-col justify-between gap-4 rounded-[26px] border bg-card p-5 shadow-sm sm:p-6 lg:col-span-4">
+            <div class="flex items-start justify-between gap-3">
+                <div>
+                    <span class="block text-xs font-medium text-muted-foreground">{{ t('skills.connectedEndpointsTitle') }}</span>
+                    <div class="mt-1 flex items-baseline gap-1.5">
+                        <strong class="text-3xl font-semibold tracking-tight tabular-nums">{{ connectedCount }}</strong>
+                        <span class="font-mono text-xs text-muted-foreground">/ {{ bootstrap.platforms.length }}</span>
+                    </div>
+                </div>
+                <Button
+                    :size="36"
+                    variant="outline"
+                    :disabled="busy"
+                    data-testid="open-platform-manager-btn"
+                    @click="emit('open-platform-manager')"
+                >
+                    <Icon name="askx-actions:settings" />
+                    {{ t('skills.managePlatforms') }}
+                </Button>
+            </div>
+
+            <TooltipProvider :delay-duration="120">
+                <div class="flex flex-wrap items-center gap-2">
+                    <template v-if="visibleBoundPlatforms.length">
+                        <Tooltip
+                            v-for="platform in visibleBoundPlatforms"
+                            :key="platform.id"
+                        >
+                            <TooltipTrigger as-child>
+                                <button
+                                    type="button"
+                                    class="relative grid size-11 shrink-0 place-items-center rounded-2xl border bg-background text-foreground shadow-xs transition duration-150 hover:-translate-y-0.5 hover:border-primary/50 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                    :data-connected-platform-icon="platform.id"
+                                    :aria-label="`${getSkillPlatformPresentation(platform.id, platform.name).name} · ${connectionLabel(platform.id)}`"
+                                    @click="emit('open-platform-manager')"
+                                >
+                                    <Icon
+                                        :name="getSkillPlatformPresentation(platform.id, platform.name).icon"
+                                        class="size-5"
+                                        aria-hidden="true"
+                                    />
+                                    <span
+                                        class="absolute -right-0.5 -top-0.5 size-2.5 rounded-full ring-2 ring-card"
+                                        :class="statusDotClass(platform.id)"
+                                    />
+                                </button>
+                            </TooltipTrigger>
+                            <TooltipContent
+                                side="top"
+                                :side-offset="8"
+                            >
+                                <div class="grid gap-0.5 text-xs">
+                                    <strong class="font-semibold">{{ getSkillPlatformPresentation(platform.id, platform.name).name }}</strong>
+                                    <span>{{ connectionLabel(platform.id) }}</span>
+                                    <span class="font-mono text-[10px] opacity-80">{{ platform.skillsDir }}</span>
+                                </div>
+                            </TooltipContent>
+                        </Tooltip>
+                        <button
+                            v-if="overflowBoundCount > 0"
+                            type="button"
+                            class="grid h-11 min-w-11 shrink-0 place-items-center rounded-2xl border border-dashed bg-muted/40 px-2.5 font-mono text-xs font-semibold text-muted-foreground hover:border-primary/50 hover:text-foreground"
+                            @click="emit('open-platform-manager')"
+                        >
+                            +{{ overflowBoundCount }}
+                        </button>
+                    </template>
+                    <button
+                        v-else
+                        type="button"
+                        class="flex min-h-11 w-full items-center justify-between gap-2 rounded-2xl border border-dashed bg-muted/20 px-3 py-2 text-left text-xs text-muted-foreground transition hover:border-primary/45 hover:text-foreground"
+                        @click="emit('open-platform-manager')"
+                    >
+                        <span>{{ t('skills.noConnectedEndpointsHint', { total: bootstrap.platforms.length }) }}</span>
+                        <Icon
+                            name="askx-navigation:arrow-right"
+                            class="size-3.5 shrink-0"
+                        />
+                    </button>
+                </div>
+            </TooltipProvider>
+        </article>
+
+        <!-- Bento 3：资产计数与快捷动作 -->
+        <article class="flex min-w-0 flex-col justify-between gap-4 rounded-[26px] border bg-card p-5 shadow-sm sm:p-6 lg:col-span-3">
+            <div class="grid grid-cols-2 gap-3">
+                <div class="rounded-2xl bg-muted/35 p-3">
+                    <span class="block text-[11px] text-muted-foreground">{{ t('skills.sharedSkillsTab') }}</span>
+                    <strong class="mt-1 block text-2xl font-semibold tracking-tight tabular-nums">{{ sharedSkillCount }}</strong>
+                </div>
+                <div class="rounded-2xl bg-muted/35 p-3">
+                    <span class="block text-[11px] text-muted-foreground">{{ t('skills.localSkillsTab') }}</span>
+                    <strong class="mt-1 block text-2xl font-semibold tracking-tight tabular-nums">{{ localSkillCount }}</strong>
                 </div>
             </div>
 
-            <div class="grid gap-2.5">
-                <article
-                    v-for="platform in bootstrap.platforms"
-                    :key="platform.id"
-                    class="group flex min-w-0 items-center gap-3 rounded-2xl border bg-background/75 p-3.5 transition hover:border-primary/35 hover:bg-background"
+            <div class="grid gap-2">
+                <Button
+                    :size="36"
+                    :disabled="busy"
+                    class="w-full"
+                    @click="emit('action')"
                 >
-                    <span class="grid size-10 shrink-0 place-items-center rounded-xl border bg-card text-foreground shadow-sm"><Icon
-                        :name="skillPlatformPresentations[platform.id].icon"
-                        class="size-5"
-                        aria-hidden="true"
-                    /></span>
-                    <div class="grid min-w-0 flex-1 gap-1">
-                        <strong class="block truncate text-sm">{{ skillPlatformPresentations[platform.id].name }}</strong>
-                        <code
-                            class="block min-w-0 truncate font-mono text-[10px] leading-4 text-muted-foreground"
-                            :title="platform.skillsDir"
-                        >{{ platform.skillsDir }}</code>
-                        <div class="flex min-h-5 items-center">
-                            <Badge
-                                :variant="isConnected(platform.id) || connectionStatus(platform.id) === 'suspended' ? 'secondary' : ['failed', 'broken'].includes(connectionStatus(platform.id)) ? 'destructive' : 'outline'"
-                            >
-                                {{ connectionLabel(platform.id) }}
-                            </Badge>
-                        </div>
-                    </div>
-                    <div
-                        v-if="bootstrap.initialized"
-                        class="flex shrink-0 items-center gap-1.5"
-                    >
-                        <Button
-                            :size="36"
-                            variant="outline"
-                            class="shrink-0"
-                            :disabled="busy"
-                            @click="emit('platform-action', platform.id)"
-                        >
-                            <Icon
-                                name="askx-actions:refresh"
-                                :class="['size-3.5', { 'animate-spin': busy }]"
-                            />
-                            {{ platformActionLabel(platform.id) }}
-                        </Button>
-                        <Button
-                            v-if="isConfigured(platform.id)"
-                            :size="36"
-                            variant="outline"
-                            class="shrink-0"
-                            :disabled="busy"
-                            @click="emit('platform-link-action', platform.id, platformLinkAction(platform.id))"
-                        >
-                            <Icon
-                                :name="connectionStatus(platform.id) === 'suspended' ? 'askx-actions:refresh' : 'askx-status:prohibited'"
-                                class="size-3.5"
-                            />
-                            {{ connectionStatus(platform.id) === 'suspended' ? t('skills.resumePlatformLink') : t('skills.suspendPlatformLink') }}
-                        </Button>
-                        <Button
-                            v-else
-                            :size="36"
-                            variant="outline"
-                            class="shrink-0"
-                            :disabled="busy"
-                            @click="emit('platform-bind', platform.id)"
-                        >
-                            <Icon
-                                name="askx-objects:file-link"
-                                class="size-3.5"
-                            />
-                            {{ t('skills.bindPlatformLink') }}
-                        </Button>
-                    </div>
-                    <span
-                        v-else
-                        class="grid size-8 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground"
-                    ><Icon
-                        name="askx-status:info"
-                        class="size-3.5"
-                    /></span>
-                </article>
-
-                <section
-                    v-if="bootstrap.customLinkBindings.length"
-                    class="overflow-hidden rounded-2xl border bg-background/65"
+                    <Icon :name="bootstrap.initialized ? 'askx-actions:upload' : 'askx-actions:adjust'" />
+                    {{ bootstrap.initialized ? t('skills.addSkill') : t('skills.startSetup') }}
+                </Button>
+                <Button
+                    :size="36"
+                    variant="outline"
+                    :disabled="busy"
+                    class="w-full"
+                    @click="emit('add-platform')"
                 >
-                    <div class="flex items-center gap-2 px-3.5 py-3">
-                        <Icon
-                            name="askx-objects:folder"
-                            class="size-4 text-primary"
-                        /><strong class="text-sm">{{ t('skills.customLinkTargetsTitle') }}</strong><Badge variant="outline">
-                            {{ bootstrap.customLinkBindings.length }}/{{ MAX_CUSTOM_SKILL_DIRECTORIES }}
-                        </Badge>
-                    </div>
-                    <div class="border-t">
-                        <div
-                            v-for="binding in bootstrap.customLinkBindings"
-                            :key="binding.id"
-                            class="flex min-w-0 items-center gap-3 border-b px-3.5 py-2.5 last:border-b-0"
-                        >
-                            <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><Icon
-                                name="askx-objects:file-link"
-                                class="size-4"
-                            /></span>
-                            <span class="grid min-w-0 flex-1 gap-1"><strong class="block truncate text-sm">{{ binding.name }}</strong><code
-                                class="block min-w-0 truncate font-mono text-[10px] leading-4 text-muted-foreground"
-                                :title="binding.path"
-                            >{{ binding.path }}</code><span class="flex min-h-5 items-center"><Badge variant="secondary">
-                                {{ binding.suspendedAt ? t('skills.rootSuspended') : t('skills.rootConnected') }}
-                            </Badge></span></span>
-                            <div class="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
-                                <Button
-                                    :size="36"
-                                    variant="outline"
-                                    :disabled="busy"
-                                    @click="emit('custom-link-action', binding.id, customLinkAction(binding))"
-                                >
-                                    <Icon
-                                        :name="binding.suspendedAt ? 'askx-actions:refresh' : 'askx-status:prohibited'"
-                                        class="size-3.5"
-                                    />
-                                    {{ binding.suspendedAt ? t('skills.resumeCustomLink') : t('skills.suspendCustomLink') }}
-                                </Button>
-                                <TooltipProvider :delay-duration="150">
-                                    <Tooltip>
-                                        <TooltipTrigger as-child>
-                                            <Button
-                                                size="icon-lg"
-                                                variant="ghost"
-                                                class="text-destructive hover:text-destructive"
-                                                :disabled="busy"
-                                                :aria-label="t('skills.deleteCustomLink')"
-                                                @click="emit('custom-link-action', binding.id, 'delete')"
-                                            >
-                                                <Icon
-                                                    name="askx-actions:delete"
-                                                    class="size-3.5"
-                                                />
-                                            </Button>
-                                        </TooltipTrigger>
-                                        <TooltipContent
-                                            side="top"
-                                            :side-offset="8"
-                                        >
-                                            {{ t('skills.deleteCustomLinkTip') }}
-                                        </TooltipContent>
-                                    </Tooltip>
-                                </TooltipProvider>
-                            </div>
-                        </div>
-                    </div>
-                </section>
+                    <Icon name="askx-actions:add-agent" />
+                    {{ t('skills.addAgentPlatform') }}
+                </Button>
             </div>
-        </div>
+        </article>
     </section>
 </template>

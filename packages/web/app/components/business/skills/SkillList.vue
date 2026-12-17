@@ -10,9 +10,9 @@ import type {
     SkillFileUpdatePlan,
     SkillFileUpdateReceipt,
     SkillPlatformStatus,
-    SkillsScanReport,
 } from '@askx/module-skills/skill-types'
 import type { LocalSkillMigrationPlan } from '@askx/module-skills/local-skill-manager'
+import type { SkillsUiVariant } from '@/composables/useSkillsUiVariant'
 import { useResizeObserver } from '@vueuse/core'
 import Tabs from '@/components/ui/tabs/Tabs.vue'
 import TabsList from '@/components/ui/tabs/TabsList.vue'
@@ -25,19 +25,19 @@ interface Props {
     managedSkills: Array<ManagedSkillRecord | ManagedLocalSkillRecord>
     /** 当前展示共享 Skill 还是本地专属 Skill。 */
     scope?: 'shared' | 'local'
-    /** 最新只读扫描报告。 */
-    report: SkillsScanReport
     /** 受管 Skill 的只读健康状态。 */
     health: ManagedSkillHealth[]
     /** 平台根目录绑定健康状态。 */
     platformHealth: ManagedPlatformHealth[]
     /** 当前平台预检测结果。 */
     platforms: SkillPlatformStatus[]
+    /** 当前页面布局风格。 */
+    variant?: SkillsUiVariant
     /** 是否有其他 Skills 写操作正在进行。 */
     busy?: boolean
 }
 
-const props = withDefaults(defineProps<Props>(), { busy: false, scope: 'shared' })
+const props = withDefaults(defineProps<Props>(), { busy: false, scope: 'shared', variant: 'orbital' })
 const emit = defineEmits<{
     /** 打开添加 Skill 流程。 */
     add: []
@@ -199,7 +199,7 @@ async function selectFile(node: ManagedSkillTreeNode): Promise<void> {
         if (requestRevision !== detailRequestRevision || selectedSkillId.value !== skillId) return
         currentFile.value = nextFile
         draft.value = nextFile.content
-        viewMode.value = 'edit'
+        viewMode.value = !nextFile.editable && nextFile.path.toLowerCase().endsWith('.md') ? 'preview' : 'edit'
     }
     catch (error) {
         notifyError(error)
@@ -329,7 +329,7 @@ onMounted(() => {
 </script>
 
 <template>
-    <section class="grid gap-5">
+    <section class="grid min-w-0 grid-cols-1 gap-5">
         <header class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <div>
                 <div class="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-ds-text-brand">
@@ -368,8 +368,15 @@ onMounted(() => {
             </div>
         </header>
 
-        <div class="h-[1630px] overflow-hidden rounded-[28px] border bg-card shadow-sm sm:h-[1530px] lg:h-[760px]">
-            <div class="grid h-full lg:grid-cols-[280px_minmax(0,1fr)]">
+        <div
+            class="h-[1630px] overflow-hidden sm:h-[1530px] lg:h-[760px]"
+            :class="variant === 'editorial'
+                ? 'rounded-lg border border-border bg-card/50'
+                : variant === 'bento'
+                    ? 'rounded-[26px] border bg-card shadow-md'
+                    : 'rounded-[28px] border bg-card shadow-sm'"
+        >
+            <div class="grid h-full grid-cols-1 lg:grid-cols-[280px_minmax(0,1fr)]">
                 <aside class="flex min-h-0 flex-col border-b bg-ds-fill-bw-transparent-3 lg:border-r lg:border-b-0">
                     <div class="border-b p-4">
                         <div class="flex items-center justify-between gap-3">
@@ -528,7 +535,7 @@ onMounted(() => {
                             </div>
                         </header>
 
-                        <div class="grid min-h-0 flex-1 lg:grid-cols-[260px_minmax(0,1fr)]">
+                        <div class="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[260px_minmax(0,1fr)]">
                             <section class="min-h-0 border-b lg:border-r lg:border-b-0">
                                 <div class="flex h-12 items-center justify-between border-b px-4">
                                     <strong class="text-xs">{{ t('skills.skillStructure') }}</strong><span class="font-mono text-[9px] text-muted-foreground">{{ detail.fileCount }} FILES</span>
@@ -569,7 +576,7 @@ onMounted(() => {
                                         </div>
                                         <div class="flex items-center gap-2">
                                             <Tabs
-                                                v-if="markdownFile"
+                                                v-if="markdownFile && currentFile.editable"
                                                 v-model="viewMode"
                                                 default-value="edit"
                                             >
@@ -607,7 +614,7 @@ onMounted(() => {
                                     </div>
                                     <div class="min-h-0 flex-1 bg-ds-fill-bw-transparent-3 p-3">
                                         <CsCodeEditor
-                                            v-if="viewMode === 'edit' || !markdownFile"
+                                            v-if="currentFile.editable ? (viewMode === 'edit' || !markdownFile) : !markdownFile"
                                             v-model="draft"
                                             class="h-[440px] w-full"
                                             :filename="currentFile.path"

@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import type { SkillsBatchReceipt } from '@askx/module-skills/skill-types'
+import type { SkillsUiVariant } from '@/composables/useSkillsUiVariant'
 
 /** Skills 事务历史属性。 */
 interface Props {
     /** 按时间倒序排列的批次回执。 */
     receipts: SkillsBatchReceipt[]
+    /** 当前页面布局风格。 */
+    variant?: SkillsUiVariant
     /** 当前是否正在恢复。 */
     busy: boolean
 }
 
-defineProps<Props>()
+withDefaults(defineProps<Props>(), { variant: 'orbital' })
 const emit = defineEmits<{ /** 请求恢复指定批次。 */ rollback: [receiptId: string] }>()
 const { locale, t } = useI18n()
 const confirmOpen = ref(false)
@@ -40,7 +43,12 @@ function formatTime(value: string): string {
 <template>
     <section
         v-if="receipts.length"
-        class="overflow-hidden rounded-[28px] border bg-card shadow-sm"
+        class="overflow-hidden"
+        :class="variant === 'editorial'
+            ? 'rounded-lg border border-border bg-transparent'
+            : variant === 'bento'
+                ? 'rounded-[26px] border bg-card shadow-sm'
+                : 'rounded-[28px] border bg-card shadow-sm'"
     >
         <header class="flex flex-col gap-3 border-b p-5 sm:flex-row sm:items-end sm:justify-between sm:p-6">
             <div>
@@ -57,11 +65,11 @@ function formatTime(value: string): string {
             </Badge>
         </header>
 
-        <div class="grid divide-y">
+        <div class="grid min-w-0 grid-cols-1 divide-y">
             <article
                 v-for="(receipt, index) in receipts"
                 :key="receipt.id"
-                class="grid gap-4 p-5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:p-6"
+                class="grid min-w-0 grid-cols-1 gap-4 p-5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:p-6"
             >
                 <div class="min-w-0">
                     <div class="flex flex-wrap items-center gap-2">
@@ -79,7 +87,7 @@ function formatTime(value: string): string {
                     <div class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
                         <span>{{ t('skills.transactionSkills', { count: receipt.results.length }) }}</span>
                         <span>{{ t('skills.transactionApplied', { count: receipt.results.filter((result) => result.status === 'applied').length }) }}</span>
-                        <span>{{ t('skills.transactionBackups', { count: receipt.results.reduce((count, result) => count + result.backups.length, 0) + (receipt.platformResults ?? []).filter((result) => result.backup).length }) }}</span>
+                        <span>{{ t('skills.transactionBackups', { count: receipt.results.reduce((count, result) => count + result.backups.length, 0) + (receipt.endpointResults ?? []).filter(result => result.backup).length }) }}</span>
                     </div>
                 </div>
                 <div class="flex items-center justify-end gap-2">

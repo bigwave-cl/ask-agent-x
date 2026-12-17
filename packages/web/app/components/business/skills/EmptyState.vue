@@ -1,17 +1,28 @@
 <script setup lang="ts">
+import type { SkillsUiVariant } from '@/composables/useSkillsUiVariant'
+
 /** Skills 空状态属性。 */
 interface Props {
     /** 是否已经完成首次初始化。 */
     initialized: boolean
+    /** 当前页面布局风格。 */
+    variant?: SkillsUiVariant
 }
 
-defineProps<Props>()
+withDefaults(defineProps<Props>(), { variant: 'orbital' })
 const emit = defineEmits<{ /** 打开配置或扫描引导。 */ action: [] }>()
 const { t } = useI18n()
 </script>
 
 <template>
-    <section class="relative grid min-h-80 place-items-center overflow-hidden rounded-[28px] border border-dashed bg-card px-6 py-16 text-center">
+    <section
+        class="relative grid min-h-80 place-items-center overflow-hidden px-6 py-16 text-center"
+        :class="variant === 'editorial'
+            ? 'rounded-lg border border-dashed border-border bg-transparent'
+            : variant === 'bento'
+                ? 'rounded-[26px] border border-dashed bg-gradient-to-br from-ds-fill-brand-transparent-5 via-card to-card'
+                : 'rounded-[28px] border border-dashed bg-card'"
+    >
         <div class="pointer-events-none absolute inset-0 opacity-50 [background-image:radial-gradient(circle_at_center,var(--ds-color-brand-default)_1px,transparent_1px)] [background-size:24px_24px] [mask-image:radial-gradient(circle_at_center,black,transparent_72%)]" />
         <div class="relative max-w-md">
             <span class="mx-auto grid size-16 place-items-center rounded-[22px] border bg-background shadow-xl"><Icon
