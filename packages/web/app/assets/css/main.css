@@ -108,6 +108,7 @@
   --ds-color-bridge-message-label-text: #0f5c4d;
   --ds-color-bridge-process-surface: #e8f7f6;
   --ds-color-bridge-process-border: #bce8ea;
+  --ds-color-bridge-switch-off: #cbd5e1;
   --ds-color-bridge-jelly-shadow: 0 12px 26px -12px rgba(14, 165, 233, 0.22), inset 0 2px 0 rgba(255, 255, 255, 0.95);
 
   /* shadcn semantic mapping */
@@ -210,6 +211,7 @@ html.dark {
   --ds-color-bridge-message-label-text: #99f6e4;
   --ds-color-bridge-process-surface: #162a40;
   --ds-color-bridge-process-border: #284b68;
+  --ds-color-bridge-switch-off: #385168;
   --ds-color-bridge-jelly-shadow: 0 14px 30px -14px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   --ds-color-danger-default: #f95244;
   --ds-color-danger-hover: #ff7d6d;
@@ -296,6 +298,7 @@ html.dark.theme-rose {
   --color-bridge-message-label-text: var(--ds-color-bridge-message-label-text);
   --color-bridge-process-surface: var(--ds-color-bridge-process-surface);
   --color-bridge-process-border: var(--ds-color-bridge-process-border);
+  --color-bridge-switch-off: var(--ds-color-bridge-switch-off);
   --color-ds-brand-default: var(--ds-color-brand-default);
   --color-ds-brand-hover: var(--ds-color-brand-hover);
   --color-ds-brand-active: var(--ds-color-brand-active);
