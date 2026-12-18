@@ -51,6 +51,16 @@ export interface BridgeThreadList {
   nextCursor: string | null
 }
 
+/** 一次 thread/read 返回的摘要与原始条目，供校验和历史读取复用。 */
+export interface BridgeThreadInspection {
+  /** 已归一化的 thread 摘要。 */
+  thread: BridgeThreadSummary
+  /** 协议内嵌的原始消息条目。 */
+  items: unknown[]
+  /** 协议内嵌的分页游标。 */
+  nextCursor: string | null
+}
+
 type RecordValue = Record<string, unknown>
 
 function record(value: unknown): RecordValue {
@@ -191,14 +201,24 @@ export class BridgeThreadService {
     return { items: (sortDirection === 'desc' ? [...source].reverse() : source).map(message).filter((item): item is BridgeThreadMessage => Boolean(item)), nextCursor: text(body.nextCursor ?? body.next_cursor) || null }
   }
 
-  /** 读取一个 thread 的历史消息。 */
-  async readThread(threadId: string, cursor?: string, limit = 100): Promise<BridgeThreadHistory> {
+  /** 单次读取 thread 摘要与可选内嵌历史，供外层校验与历史读取共享，避免重复 RPC。 */
+  async inspectThread(threadId: string): Promise<BridgeThreadInspection> {
     if (!threadId) throw new Error('Thread ID is required')
     const result = await this.client.request('thread/read', { threadId })
     const root = payload(result)
     const body = { ...record(root.thread), ...root }
     const thread = threadSummary(body.thread ?? body) ?? { id: threadId, title: 'AskX Relay', cwd: null, projectId: null, gitInfo: null, updatedAt: null, createdAt: null }
-    const source = historyItems(body)
+    return {
+      thread,
+      items: historyItems(body),
+      nextCursor: text(body.nextCursor ?? body.next_cursor) || null,
+    }
+  }
+
+  /** 读取一个 thread 的历史消息。 */
+  async readThread(threadId: string, cursor?: string, limit = 100, prefetched?: BridgeThreadInspection): Promise<BridgeThreadHistory> {
+    if (!threadId) throw new Error('Thread ID is required')
+    const { thread, items: source, nextCursor } = prefetched ?? await this.inspectThread(threadId)
     if (cursor || !source.length) {
       if (!cursor?.startsWith(historyCursorPrefix)) {
         try {
@@ -219,7 +239,7 @@ export class BridgeThreadService {
       const start = Math.max(0, end - limit)
       return { thread, messages: messages.slice(start, end), nextCursor: start > 0 ? historyCursorPrefix + messages[start]!.id : null }
     }
-    return { thread, messages: source.map(message).filter((item): item is BridgeThreadMessage => Boolean(item)), nextCursor: text(body.nextCursor ?? body.next_cursor) || null }
+    return { thread, messages: source.map(message).filter((item): item is BridgeThreadMessage => Boolean(item)), nextCursor }
   }
 
   /** 创建一个新的 Codex thread。 */

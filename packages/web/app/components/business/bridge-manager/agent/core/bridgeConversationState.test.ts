@@ -100,3 +100,27 @@ test('send acceptance keeps history and streamed items in position and ignores u
     expect(state.messages[2]?.content).toBe('streamed summary')
     expect(state.turn).toEqual(turn)
 })
+
+test('initial snapshot drops stale pre-window items while retaining post-checkpoint live items and older pagination prepends cleanly', () => {
+    const state = new BridgeConversationState('thread')
+    // 模拟重放的旧历史先进入状态。
+    state.apply(event(1, { ...message, id: 'stale-older', turnId: 'turn-old', status: 'completed', content: 'old' }))
+    const checkpoint = state.checkpoint()
+    // 历史首屏请求期间到达新的活跃轮次增量。
+    state.apply({ ...event(2, { ...message, id: 'live-tail', turnId: 'turn-new', status: 'inProgress', content: 'live' }), runId: 'run-new', sequence: 1 })
+    state.mergeSnapshot({
+        namespace: 'home',
+        messages: [{ ...message, id: 'window-item', turnId: 'turn-mid', status: 'completed', content: 'mid' }],
+        turn: { id: 'turn-new', runId: 'run-new', status: 'inProgress', channel: 'web', updatedAt: '' },
+    }, checkpoint, 'initial')
+    // 首屏合并必须丢弃不在窗口内的旧项 stale-older，但保留活跃轮次新增 live-tail。
+    expect(state.messages.map(item => item.id)).toEqual(['window-item', 'live-tail'])
+
+    // 点击加载更早消息（older）时，必须把更早一页严格前插到已有消息之前。
+    state.mergeSnapshot({
+        namespace: 'home',
+        messages: [{ ...message, id: 'stale-older', turnId: 'turn-old', status: 'completed', content: 'old' }],
+        turn: { id: 'turn-new', runId: 'run-new', status: 'inProgress', channel: 'web', updatedAt: '' },
+    }, state.checkpoint(), 'older')
+    expect(state.messages.map(item => item.id)).toEqual(['stale-older', 'window-item', 'live-tail'])
+})

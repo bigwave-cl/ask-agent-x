@@ -21,8 +21,8 @@ export class BridgeConversationState {
     constructor(threadId: string) { this.threadId = threadId }
     /** 捕获历史请求开始位置。 */
     checkpoint(): number { return this.revision }
-    /** 合并历史快照，旧请求不能覆盖期间收到的实时内容。 */
-    mergeSnapshot(snapshot: BridgeConversationSnapshot, since: number): void {
+    /** 合并历史快照，旧请求不能覆盖期间收到的实时内容；首屏模式禁止旧遗留项尾插到列表末尾。 */
+    mergeSnapshot(snapshot: BridgeConversationSnapshot, since: number, mode: 'initial' | 'older' = 'initial'): void {
         if (this.namespace && snapshot.namespace !== this.namespace) return
         this.namespace = snapshot.namespace
         const previous = new Map(this.messages.map(item => [item.id, item]))
@@ -32,7 +32,18 @@ export class BridgeConversationState {
             result.push(this.mergeItem(item, live, since))
             previous.delete(item.id)
         }
-        this.messages = [...result, ...previous.values()]
+        if (mode === 'older') {
+            this.messages = [...result, ...previous.values()]
+        }
+        else {
+            const activeTurnId = snapshot.turn?.status === 'inProgress' ? snapshot.turn.id : null
+            const trailingLive = [...previous.values()].filter(item => (
+                item.id.startsWith('client-')
+                || (this.touched.get(item.id) ?? 0) > since
+                || Boolean(activeTurnId && item.turnId === activeTurnId)
+            ))
+            this.messages = [...result, ...trailingLive]
+        }
         this.removeConfirmedPlaceholders()
         this.mergeTurn(snapshot.turn, since)
     }

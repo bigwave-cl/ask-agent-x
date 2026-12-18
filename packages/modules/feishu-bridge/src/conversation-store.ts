@@ -105,6 +105,8 @@ export class BridgeConversationStore {
   private readonly sourcesDirectory: string
   /** 按文件修改信息复用已验证记录，避免重复解码正文。 */
   private cache = new Map<string, { stamp: string; record: RunRecord }>()
+  /** 按线程目录缓存已解析的来源记录，避免每次读取历史和分页同步重复读盘。 */
+  private sourcesCache = new Map<string, Map<string, { stamp: string; record: SourceRecord }>>()
   constructor(codexHome: string, stateDir = join(codexHome, 'askx-relay')) {
     /** 不存在的隔离目录仍使用规范化绝对路径。 */
     let home = resolve(codexHome)
@@ -181,6 +183,19 @@ export class BridgeConversationStore {
     }
     return result.sort((a, b) => a.turn.runId.localeCompare(b.turn.runId))
   }
+  /** 返回首次 SSE 建连时的高水位游标，跳过已终态历史分区和过期目录通知，仅保留目标线程的活跃轮次。 */
+  initialCursor(threadId?: string): Record<string, number> {
+    const runs: Record<string, number> = {}
+    for (const record of this.records()) {
+      if (record.turn.status === 'inProgress' && record.threadId === threadId) continue
+      for (const event of record.events) {
+        if (event.threadId !== threadId && event.type !== 'catalog.changed' && event.type !== 'thread.title') continue
+        const previous = runs[event.runId] ?? 0
+        if (event.sequence > previous) runs[event.runId] = event.sequence
+      }
+    }
+    return runs
+  }
   /** 读取有界事件，未选中会话只下发目录失效及标题。 */
   events(threadId?: string): BridgeConversationEvent[] {
     return this.records().flatMap(record => record.events.filter(event => event.threadId === threadId || event.type === 'catalog.changed' || event.type === 'thread.title'))
@@ -202,16 +217,37 @@ export class BridgeConversationStore {
   mergeHistory(threadId: string, history: BridgeConversationItem[], includeLive = true): BridgeConversationSnapshot {
     const records = this.threadRecords(threadId)
     const snapshot = this.snapshot(records)
+    const threadKey = key(threadId)
     const sources: SourceRecord[] = []
     try {
-      const directory = join(this.sourcesDirectory, key(threadId))
-      for (const file of readdirSync(directory).filter(file => /^\d+-[\da-f-]+\.json$/u.test(file))) {
+      const directory = join(this.sourcesDirectory, threadKey)
+      const files = readdirSync(directory).filter(file => /^\d+-[\da-f-]+\.json$/u.test(file))
+      const names = new Set(files)
+      let dirCache = this.sourcesCache.get(threadKey)
+      if (!dirCache) {
+        dirCache = new Map()
+        this.sourcesCache.set(threadKey, dirCache)
+      }
+      for (const cachedName of dirCache.keys()) if (!names.has(cachedName)) dirCache.delete(cachedName)
+      for (const file of files) {
         try {
-          const value = JSON.parse(readFileSync(join(directory, file), 'utf8')) as SourceRecord
-          if (value.source && Array.isArray(value.itemIds) && typeof value.clientMessageId === 'string') sources.push(value)
+          const path = join(directory, file)
+          const info = statSync(path)
+          const stamp = `${info.mtimeMs}:${info.size}`
+          let cached = dirCache.get(file)
+          if (!cached || cached.stamp !== stamp) {
+            const value = JSON.parse(readFileSync(path, 'utf8')) as SourceRecord
+            if (!value.source || !Array.isArray(value.itemIds) || typeof value.clientMessageId !== 'string') continue
+            cached = { stamp, record: value }
+            dirCache.set(file, cached)
+          }
+          sources.push(cached.record)
         } catch { /* 单个来源记录损坏时保留历史正文。 */ }
       }
-    } catch { /* 旧会话可能尚无独立来源记录。 */ }
+    } catch {
+      this.sourcesCache.delete(threadKey)
+      /* 旧会话可能尚无独立来源记录。 */
+    }
     const messages = new Map<string, BridgeConversationItem>()
     /** 用户身份仅参与来源补全，轮次时间按原生轮次归属。 */
     const timingByTurn = new Map(sources.flatMap(source => source.turnId && source.timing ? [[source.turnId, source.timing] as const] : []))
@@ -256,9 +292,12 @@ export class BridgeConversationStore {
         ...(turnCompletedAt ? { turnCompletedAt } : {}),
       })
     }
+    /** 仅允许最新执行分区中的无 turnId 项或活跃轮次追加到尾部，避免旧分区遗留项尾插错序。 */
+    const latestRunItemIds = new Set((records.at(-1)?.messages ?? []).map(item => item.id))
     for (const item of snapshot.messages) {
       if (!includeLive && !messages.has(item.id)) continue
       if (!messages.has(item.id) && item.turnId && item.turnId !== snapshot.turn?.id) continue
+      if (!messages.has(item.id) && !item.turnId && !latestRunItemIds.has(item.id)) continue
       if (item.id.startsWith('client-') && [...messages.values()].some(existing => existing.clientMessageId === item.clientMessageId)) continue
       const previous = messages.get(item.id)
       const live = snapshot.turn?.status === 'inProgress' && item.turnId === snapshot.turn.id
@@ -466,9 +505,13 @@ export class BridgeConversationRun {
         summaries.set(index, (summaries.get(index) ?? '') + params.delta)
         this.summaries.set(id, summaries)
         item.content = [...summaries.entries()].sort(([a], [b]) => a - b).map(([, text]) => text).join('\n\n')
-      } else item.content += params.delta
-      item.content = item.content.slice(-262144)
-      if (item.kind === 'command') item.tool = { ...item.tool, name: item.tool?.name ?? 'commandExecution', output: item.content }
+      } else if (item.kind === 'command') {
+        const output = `${item.tool?.output ?? ''}${params.delta}`.slice(-262144)
+        item.content = ''
+        item.tool = { ...item.tool, name: item.tool?.name ?? 'commandExecution', output }
+      } else {
+        item.content = `${item.content}${params.delta}`.slice(-262144)
+      }
       item.status = 'inProgress'
       this.upsert(item)
     }

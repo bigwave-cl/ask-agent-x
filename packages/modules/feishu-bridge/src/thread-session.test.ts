@@ -302,3 +302,40 @@ it('names a resumed unnamed thread after a manager restart and publishes its tit
     expect(request.mock.calls.find(([method]) => method === 'thread/start')?.[1]).toMatchObject({ ephemeral: true })
   } finally { manager.stop(); await rm(temp, { recursive: true, force: true }) }
 })
+
+describe('readThread RPC deduplication and read-only project cache', () => {
+  it('reuses single thread/read and caches project checks for reads while write paths remain uncached', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'askx-read-cache-'))
+    const path = await realpath(directory)
+    lockMocks.acquire.mockResolvedValue(async () => {})
+    vi.spyOn(BridgeThreadSession.prototype, 'start').mockResolvedValue()
+    vi.spyOn(BridgeThreadSession.prototype, 'stop').mockImplementation(() => {})
+    const request = vi.spyOn(BridgeThreadSession.prototype, 'request').mockImplementation(async method => {
+      if (method === 'project/list') return { data: [{ id: 'p', name: 'Project', roots: [{ path }] }] }
+      if (method === 'project/read') return { project: { roots: [{ path }] } }
+      if (method === 'thread/items/list') return { data: [{ turnId: 'turn', item: { type: 'agentMessage', id: 'item', text: 'hello' } }], nextCursor: null }
+      if (method === 'turn/start') return { turn: { id: 'turn' } }
+      if (method === 'config/read') return { config: { model: 'model' } }
+      if (method === 'thread/start') return { thread: { id: 'new-thread', cwd: path } }
+      return { thread: { id: 't', cwd: path, name: 'named', turns: [{ id: 'old' }] } }
+    })
+    const manager = new BridgeThreadSessionManager({ read: async () => ({ bridge: { ...defaultBridgeConfig(), paths: { ...defaultBridgeConfig().paths, codexHome: eventHome, stateDir: eventHome } } }) as AskXConfig }, async () => true)
+    try {
+      await manager.readThread('t', undefined, 40)
+      expect(request.mock.calls.filter(([method]) => method === 'thread/read')).toHaveLength(1)
+      expect(request.mock.calls.filter(([method]) => method === 'project/list')).toHaveLength(1)
+      expect(request.mock.calls.filter(([method]) => method === 'project/read')).toHaveLength(1)
+
+      // 10s TTL 内再次读取同项目会话只发 1 次 thread/read + 1 次 thread/items/list，不再重复查询项目。
+      await manager.readThread('t', 'c1', 50)
+      expect(request.mock.calls.filter(([method]) => method === 'thread/read')).toHaveLength(2)
+      expect(request.mock.calls.filter(([method]) => method === 'project/list')).toHaveLength(1)
+      expect(request.mock.calls.filter(([method]) => method === 'project/read')).toHaveLength(1)
+
+      // 写路径 startThread 必须绕过只读缓存重新执行实时 project/list + project/read。
+      await manager.startThread(path)
+      expect(request.mock.calls.filter(([method]) => method === 'project/list')).toHaveLength(2)
+      expect(request.mock.calls.filter(([method]) => method === 'project/read')).toHaveLength(2)
+    } finally { manager.stop(); await rm(directory, { recursive: true, force: true }) }
+  })
+})

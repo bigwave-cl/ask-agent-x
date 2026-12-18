@@ -150,4 +150,21 @@ describe('compatible thread source pagination', () => {
     const service = new BridgeThreadService({ request: async () => ({ data: [], nextCursor: 'same' }) })
     await expect(service.listThreads('same')).rejects.toThrow('repeated thread cursor')
   })
+
+  it('reuses prefetched inspection without sending a duplicate thread/read', async () => {
+    /** 记录实际发出的 RPC 方法与参数。 */
+    const calls: string[] = []
+    const service = new BridgeThreadService({
+      request: async method => {
+        calls.push(method)
+        if (method === 'thread/read') return { thread: { id: 't', cwd: '/tmp', title: 'Prefetched' } }
+        return { data: [{ turnId: 'turn', item: { type: 'agentMessage', id: 'm1', text: 'ok' } }], nextCursor: null }
+      },
+    })
+    const inspection = await service.inspectThread('t')
+    const history = await service.readThread('t', undefined, 40, inspection)
+    expect(calls).toEqual(['thread/read', 'thread/items/list'])
+    expect(history.thread.title).toBe('Prefetched')
+    expect(history.messages.map(item => item.id)).toEqual(['m1'])
+  })
 })

@@ -3,6 +3,11 @@ import type { BridgeConversationEvent, BridgeConversationItem, BridgeConversatio
 import { BridgeConversationState } from '../bridgeConversationState'
 import type { BridgeAgentHistory, BridgeAgentOptions } from '../types'
 
+/** 首屏默认拉取的消息条数，兼顾上下文完整度与切会话加载速度。 */
+const INITIAL_HISTORY_LIMIT = 40
+/** 点击“加载更早消息”每次拉取的历史条数。 */
+const OLDER_HISTORY_LIMIT = 50
+
 /** 历史响应补充目录标题和分页位置。 */
 interface HistoryResponse extends BridgeConversationSnapshot {
     /** 已确认的会话摘要。 */
@@ -35,6 +40,8 @@ export function useHistoryHub(options: HistoryOptions) {
     let historyVersion = 0
     /** 当前历史请求的取消控制器。 */
     let controller: AbortController | undefined
+    /** 当前进行中的首屏加载请求，用于同一线程防重入。 */
+    let activeInitialLoad: { owner: BridgeConversationState, threadId: string, request: number, promise: Promise<void> } | undefined
     /** Hub 生命周期是否已结束。 */
     let disposed = false
 
@@ -55,6 +62,7 @@ export function useHistoryHub(options: HistoryOptions) {
     /** 原子替换导航状态，并失效旧历史请求。 */
     function reset() {
         controller?.abort()
+        activeInitialLoad = undefined
         historyVersion++
         state.value = new BridgeConversationState(options.navigation.threadId.value)
         nextCursor.value = null
@@ -91,6 +99,9 @@ export function useHistoryHub(options: HistoryOptions) {
         /** 本轮历史请求的线程身份。 */
         const threadId = options.navigation.threadId.value
         if (!threadId || disposed || (older && (!nextCursor.value || loadingMore.value))) return
+        if (!older && loading.value && activeInitialLoad && activeInitialLoad.owner === state.value && activeInitialLoad.threadId === threadId) {
+            return activeInitialLoad.promise
+        }
         /** 本轮请求唯一允许提交的状态对象。 */
         const owner = state.value
         /** 本轮历史请求序号。 */
@@ -101,20 +112,34 @@ export function useHistoryHub(options: HistoryOptions) {
         else loadingMore.value = true
         /** 捕获本次请求的取消信号，避免读取下一次请求信号。 */
         const signal = controller?.signal
-        try {
-            /** 服务端标准消息快照与分页游标。 */
-            const response = await $fetch<HistoryResponse>(`/api/bridge/threads/${encodeURIComponent(threadId)}/messages`, { query: older ? { cursor: nextCursor.value } : undefined, signal, retry: 0 })
-            if (!isCurrent(owner) || request !== historyVersion) return
-            owner.mergeSnapshot(response, checkpoint)
-            nextCursor.value = response.nextCursor
-            options.navigation.onTitle(threadId, response.thread.title)
-            revision.value++
-        }
-        catch (error) { if (isCurrent(owner) && request === historyVersion && !signal?.aborted) options.showError(error) }
-        finally { if (isCurrent(owner) && request === historyVersion) { loading.value = false; loadingMore.value = false } }
+        const runRequest = (async () => {
+            try {
+                /** 服务端标准消息快照与分页游标。 */
+                const response = await $fetch<HistoryResponse>(`/api/bridge/threads/${encodeURIComponent(threadId)}/messages`, {
+                    query: {
+                        limit: older ? OLDER_HISTORY_LIMIT : INITIAL_HISTORY_LIMIT,
+                        ...(older ? { cursor: nextCursor.value } : {}),
+                    },
+                    signal,
+                    retry: 0,
+                })
+                if (!isCurrent(owner) || request !== historyVersion) return
+                owner.mergeSnapshot(response, checkpoint, older ? 'older' : 'initial')
+                nextCursor.value = response.nextCursor
+                options.navigation.onTitle(threadId, response.thread.title)
+                revision.value++
+            }
+            catch (error) { if (isCurrent(owner) && request === historyVersion && !signal?.aborted) options.showError(error) }
+            finally {
+                if (activeInitialLoad?.request === request) activeInitialLoad = undefined
+                if (isCurrent(owner) && request === historyVersion) { loading.value = false; loadingMore.value = false }
+            }
+        })()
+        if (!older) activeInitialLoad = { owner, threadId, request, promise: runRequest }
+        return runRequest
     }
     /** 释放历史请求，迟到响应不得继续提交。 */
-    function dispose() { disposed = true; historyVersion++; controller?.abort() }
+    function dispose() { disposed = true; historyVersion++; activeInitialLoad = undefined; controller?.abort() }
 
     return { history, captureOwner, isCurrent, reset, apply, mergeAccepted, addPending, failPending, dispose }
 }

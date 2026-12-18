@@ -328,3 +328,66 @@ test('another process can publish events and its unexpected exit terminates the 
     expect(reader.events('thread').at(-1)).toMatchObject({ type: 'turn.status', turn: { status: 'failed', canInterrupt: false } })
   } finally { rmSync(home, { recursive: true, force: true }) }
 })
+
+test('command items keep output solely in tool.output across normalization and live deltas', () => {
+  const home = mkdtempSync(join(tmpdir(), 'askx-command-dedup-'))
+  try {
+    const normalized = normalizeConversationItem({
+      id: 'cmd-1',
+      type: 'commandExecution',
+      command: 'echo hi',
+      aggregatedOutput: 'line1\nline2',
+      exitCode: 0,
+    }, 'turn')
+    expect(normalized).toMatchObject({
+      kind: 'command',
+      content: '',
+      tool: { name: 'commandExecution', command: 'echo hi', output: 'line1\nline2', exitCode: 0 },
+    })
+    const store = new BridgeConversationStore(home)
+    const run = store.begin('thread', { channel: 'web' }, 'c', 'run')
+    run.ingest('turn/started', { threadId: 'thread', turn: { id: 'turn' } })
+    run.ingest('item/commandExecution/outputDelta', { threadId: 'thread', turnId: 'turn', itemId: 'cmd-2', delta: 'hello ' })
+    run.ingest('item/commandExecution/outputDelta', { threadId: 'thread', turnId: 'turn', itemId: 'cmd-2', delta: 'world' })
+    run.flush()
+    const live = store.read('thread').messages.find(item => item.id === 'cmd-2')
+    expect(live?.content).toBe('')
+    expect(live?.tool?.output).toBe('hello world')
+  } finally { rmSync(home, { recursive: true, force: true }) }
+})
+
+test('sources cache invalidates on file change and initialCursor skips finished runs while preserving active turns', () => {
+  const home = mkdtempSync(join(tmpdir(), 'askx-sources-cursor-'))
+  try {
+    const store = new BridgeConversationStore(home)
+    const finished = store.begin('target', { channel: 'feishu', senderName: 'Alice' }, 'c1', 'first')
+    finished.ingest('turn/started', { threadId: 'target', turn: { id: 't1' } })
+    finished.ingest('item/completed', { threadId: 'target', turnId: 't1', item: { id: 'u1', type: 'userMessage', content: [{ text: 'first' }] } })
+    finished.ingest('turn/completed', { threadId: 'target', turn: { id: 't1', status: 'completed' } })
+
+    const otherThreadRun = store.begin('other', { channel: 'web' }, 'c2', 'other')
+    otherThreadRun.ingest('turn/started', { threadId: 'other', turn: { id: 't-other' } })
+    otherThreadRun.ingest('turn/completed', { threadId: 'other', turn: { id: 't-other', status: 'completed' } })
+
+    const otherPure = store.begin('pure-other', { channel: 'web' }, 'c3', 'pure')
+    otherPure.flush()
+    // 清除纯其他线程 run 的 catalog.changed 前缀不测试；确认 initialCursor 中的 runId 全在 events('target') 内。
+    const active = store.begin('target', { channel: 'web' }, 'c4', 'active')
+    active.ingest('turn/started', { threadId: 'target', turn: { id: 't2' } })
+    active.flush()
+
+    const visibleEvents = store.events('target')
+    const visibleRunIds = new Set(visibleEvents.map(event => event.runId))
+    const cursor = store.initialCursor('target')
+    expect(cursor[finished.runId]).toBeGreaterThan(0)
+    expect(cursor[active.runId]).toBeUndefined()
+    for (const runId of Object.keys(cursor)) expect(visibleRunIds.has(runId)).toBe(true)
+
+    // 验证 sources 缓存命中与修改时间变化后刷新。
+    const firstMerge = store.mergeHistory('target', [{ id: 'u1', role: 'user', kind: 'message', content: 'first', turnId: 't1', createdAt: null, status: 'completed', clientMessageId: 'c1' }], false)
+    expect(firstMerge.messages[0]?.source?.senderName).toBe('Alice')
+    finished.updateProfile({ displayName: 'Alice Updated' })
+    const secondMerge = store.mergeHistory('target', [{ id: 'u1', role: 'user', kind: 'message', content: 'first', turnId: 't1', createdAt: null, status: 'completed', clientMessageId: 'c1' }], false)
+    expect(secondMerge.messages[0]?.source?.senderName).toBe('Alice Updated')
+  } finally { rmSync(home, { recursive: true, force: true }) }
+})

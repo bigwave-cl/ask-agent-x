@@ -63,8 +63,12 @@ export function normalizeConversationItem(value: unknown, turnId: string | null 
   }
   const kind = kinds[type] ?? 'unknown'
   const role: BridgeConversationItem['role'] = type === 'userMessage' || type === 'user' ? 'user' : type === 'system' ? 'system' : ['command', 'fileChange', 'tool'].includes(kind) ? 'tool' : kind === 'unknown' ? 'unknown' : 'assistant'
-  /** reasoning 仅消费 summary；content 可能为未公开的原始分析。 */
-  const rawContent = kind === 'reasoning' ? publicText(item.summary) : publicText(item.text ?? item.content ?? item.aggregatedOutput ?? item.explanation)
+  /** reasoning 仅消费 summary；command 输出统一存放在 tool.output，不重复写入 content。 */
+  const rawContent = kind === 'reasoning'
+    ? publicText(item.summary)
+    : kind === 'command'
+      ? publicText(item.text ?? item.content ?? item.explanation)
+      : publicText(item.text ?? item.content ?? item.aggregatedOutput ?? item.explanation)
   const legacy = role === 'user' ? rawContent.match(legacyPrefix) : null
   const source: BridgeConversationSource | undefined = legacy ? { channel: 'feishu', chatId: legacy[1]!, messageId: legacy[2]!, senderId: legacy[3]!, projectPath: legacy[4]! } : undefined
   const content = (role === 'user' ? normalizeLegacyContent(rawContent)

@@ -12,9 +12,12 @@ export default defineEventHandler(async event => {
     const { threadId } = querySchema.parse(getQuery(event))
     let store = await bridgeThreadSessionManager.getConversationStore()
     const stream = createEventStream(event)
-    let cursor: z.infer<typeof cursorSchema> = { namespace: store.namespace, runs: {} }
-    let needsReset = false
     const previous = getHeader(event, 'last-event-id')
+    let cursor: z.infer<typeof cursorSchema> = {
+        namespace: store.namespace,
+        runs: previous ? {} : store.initialCursor(threadId),
+    }
+    let needsReset = false
     if (previous) {
         try {
             if (previous.length > 32768) throw new Error('Invalid cursor')

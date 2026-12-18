@@ -7,7 +7,7 @@ import { ensureBridgeCodexAuth, ensureBridgeProviderConfig } from '../runtime/co
 import { resolveCodexBinary } from '../runtime/codex_binary.mjs'
 import { acquireBridgeThreadLock } from '@askx/core/bridge-thread-lock'
 import { homedir } from 'node:os'
-import { BridgeProjectService } from './project-service.js'
+import { BridgeProjectService, normalizeProjectPath, type BridgeProject } from './project-service.js'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { resolveBridgeRuntimeEntry } from './runtime-path.js'
@@ -162,9 +162,14 @@ export class BridgeThreadSession implements BridgeRpcClient {
   }
 }
 
+/** 只读项目身份缓存有效期（毫秒）。 */
+const readProjectCacheTtlMs = 10_000
+
 /** 负责桥接聊天页共享 Codex 会话的服务。 */
 export class BridgeThreadSessionManager {
   private sessions = new Map<string, { session: BridgeThreadSession, service: BridgeThreadService }>()
+  /** 只读历史读取复用的项目校验缓存，写路径始终实时校验。 */
+  private readProjectCache = new Map<string, { project: BridgeProject, expiresAt: number }>()
   /** 管理进程初始化互斥，避免并发请求启动重复进程。 */
   private managementStart: Promise<BridgeThreadSession> | null = null
   /** 停止时使尚未完成的启动失效。 */
@@ -189,10 +194,16 @@ export class BridgeThreadSessionManager {
     return service.listThreads(cursor, limit)
   }
 
-  /** 读取指定 thread 的历史消息。 */
+  /** 读取指定 thread 的历史消息；单次 thread/read 后复用项目只读缓存。 */
   async readThread(threadId: string, cursor?: string, limit?: number, workspace?: string): Promise<BridgeThreadHistory> {
-    const service = await this.getServiceForThread(threadId, workspace, false)
-    const history = await service.readThread(threadId, cursor, limit)
+    const session = await this.getManagementSession()
+    const inspection = await new BridgeThreadService(session).inspectThread(threadId)
+    if (!inspection.thread.cwd) throw new Error('Thread has no project directory / 会话缺少项目目录')
+    const normalizedThreadCwd = await normalizeProjectPath(inspection.thread.cwd)
+    const project = await this.requireProjectForRead(workspace ?? normalizedThreadCwd)
+    if (normalizedThreadCwd !== project.path) throw new Error('Thread project mismatch / 会话项目不匹配')
+    const service = new BridgeThreadService(session, project.path, undefined, project.projectId)
+    const history = await service.readThread(threadId, cursor, limit, inspection)
     const snapshot = (await this.getConversationStore()).mergeHistory(threadId, history.messages, !cursor)
     if (snapshot.turn) snapshot.turn.canInterrupt = snapshot.turn.status === 'inProgress' && this.executions.has(threadId)
     return { ...history, ...snapshot }
@@ -200,6 +211,7 @@ export class BridgeThreadSessionManager {
 
   /** 创建一个新的 thread。 */
   async startThread(workspace?: string): Promise<BridgeThreadSummary> {
+    this.readProjectCache.clear()
     /** 项目验证开始时捕获生命周期，停止后不创建新进程。 */
     const generation = this.generation
     const project = await this.requireProject(workspace, true)
@@ -383,12 +395,14 @@ export class BridgeThreadSessionManager {
     return session
   }
 
-  private async getServiceForThread(threadId: string, workspace: string | undefined, requireRunning: boolean): Promise<BridgeThreadService> {
-    const session = await this.getManagementSession()
-    const thread = await new BridgeThreadService(session).verifyThread(threadId)
-    const service = await this.getService(workspace ?? thread.cwd ?? undefined, requireRunning)
-    await service.verifyThread(threadId)
-    return service
+  /** 仅用于只读读取的项目身份短时缓存；路径归一化与目录存在性仍每次核验。 */
+  private async requireProjectForRead(path: string): Promise<BridgeProject> {
+    const normalized = await normalizeProjectPath(path)
+    const cached = this.readProjectCache.get(normalized)
+    if (cached && cached.expiresAt > Date.now()) return cached.project
+    const project = await this.requireProject(normalized, false)
+    this.readProjectCache.set(normalized, { project, expiresAt: Date.now() + readProjectCacheTtlMs })
+    return project
   }
 
   /** 验证当前运行窗口及项目身份。 */
@@ -399,7 +413,9 @@ export class BridgeThreadSessionManager {
   }
 
   private async getService(workspace: string | undefined, requireRunning: boolean): Promise<BridgeThreadService> {
-    const project = await this.requireProject(workspace, requireRunning)
+    const project = requireRunning || !workspace
+      ? await this.requireProject(workspace, requireRunning)
+      : await this.requireProjectForRead(workspace)
     return new BridgeThreadService(await this.getManagementSession(), project.path, undefined, project.projectId)
   }
 
@@ -420,6 +436,7 @@ export class BridgeThreadSessionManager {
   /** 停止当前聊天会话。 */
   stop(): void {
     this.generation++
+    this.readProjectCache.clear()
     this.lifecycle.abort()
     this.lifecycle = new AbortController()
     for (const execution of this.executions.values()) void execution.finish().catch(() => console.error('[bridge-chat] Failed to release thread lock'))
