@@ -406,7 +406,7 @@ onUnmounted(() => { active = false; navigationGeneration++ })
                         variant="ghost"
                         size="icon"
                         class="relative shrink-0 rounded-2xl border border-bridge-border bg-bridge-surface-subtle/80 text-bridge-ink lg:hidden"
-                        :aria-label="t('common.openNavigation')"
+                        :aria-label="t('layout.openNavigation')"
                         @click="mobileDrawerOpen = true"
                     >
                         <Icon
