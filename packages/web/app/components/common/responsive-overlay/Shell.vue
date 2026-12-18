@@ -154,6 +154,7 @@ const slotProps = computed<ResponsiveOverlaySlotProps>(() => ({
         </Button>
 
         <ScrollArea
+            v-if="bodyScrollable"
             class="min-h-0 flex-1"
             :viewport-class="responsiveOverlayClasses.shell.viewport[mode]"
         >
@@ -161,6 +162,12 @@ const slotProps = computed<ResponsiveOverlaySlotProps>(() => ({
                 <slot v-bind="slotProps" />
             </div>
         </ScrollArea>
+        <div
+            v-else
+            :class="cn('min-h-0 flex-1 overflow-hidden', responsiveOverlayClasses.shell.body[mode], bodyClass)"
+        >
+            <slot v-bind="slotProps" />
+        </div>
 
         <footer
             v-if="$slots.footer"

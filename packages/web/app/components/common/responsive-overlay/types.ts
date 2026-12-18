@@ -65,6 +65,8 @@ export type ResponsiveOverlayShellProps = {
     titleClass?: ResponsiveOverlayClass
     descriptionClass?: ResponsiveOverlayClass
     bodyClass?: ResponsiveOverlayClass
+    /** 是否启用外层默认内容区滚动容器；双栏或内部自管滚动布局可设为 false。 */
+    bodyScrollable?: boolean
     footerClass?: ResponsiveOverlayClass
     topLeftButtonClass?: ResponsiveOverlayClass
     closeButtonClass?: ResponsiveOverlayClass

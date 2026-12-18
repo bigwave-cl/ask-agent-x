@@ -94,6 +94,7 @@ defineExpose({ close: closeOverlay, open: openOverlay, presentation, toggle: tog
         :title-class="titleClass"
         :description-class="descriptionClass"
         :body-class="bodyClass"
+        :body-scrollable="bodyScrollable"
         :footer-class="footerClass"
         :top-left-button-class="topLeftButtonClass"
         :close-button-class="closeButtonClass"

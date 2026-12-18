@@ -19,6 +19,7 @@ export const responsiveOverlayShellDefaults = {
     titleClass: undefined,
     descriptionClass: undefined,
     bodyClass: undefined,
+    bodyScrollable: true,
     footerClass: undefined,
     topLeftButtonClass: undefined,
     closeButtonClass: undefined,
