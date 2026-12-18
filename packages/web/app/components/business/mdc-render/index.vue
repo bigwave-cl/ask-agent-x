@@ -1,8 +1,35 @@
 <script setup lang="ts">
 import { marked } from 'marked'
 import RenderNode from './RenderNode.vue'
-import { normalizeMarkdownTokens } from './markdownTokens'
+import { normalizeMarkdownTokens, type MarkdownRenderNode } from './markdownTokens'
 import { useMarkdownTypewriter } from './useMarkdownTypewriter'
+
+/** 模块级 Markdown AST LRU 缓存容量与单条源码上限。 */
+const MAX_AST_CACHE_SIZE = 200
+const MAX_CACHEABLE_MARKDOWN_LENGTH = 65_536
+/** 复用相同 Markdown 正文的受控渲染节点，切换会话和展开过程卡时避免重复词法解析。 */
+const markdownAstCache = new Map<string, MarkdownRenderNode[]>()
+
+/** 解析并按有界 LRU 缓存 Markdown 受控节点。 */
+function parseCachedMarkdownNodes(source: string): MarkdownRenderNode[] {
+    if (source.length <= MAX_CACHEABLE_MARKDOWN_LENGTH) {
+        const cached = markdownAstCache.get(source)
+        if (cached) {
+            markdownAstCache.delete(source)
+            markdownAstCache.set(source, cached)
+            return cached
+        }
+    }
+    const nodes = normalizeMarkdownTokens(marked.lexer(source, { gfm: true }))
+    if (source.length <= MAX_CACHEABLE_MARKDOWN_LENGTH) {
+        if (markdownAstCache.size >= MAX_AST_CACHE_SIZE) {
+            const oldestKey = markdownAstCache.keys().next().value
+            if (oldestKey !== undefined) markdownAstCache.delete(oldestKey)
+        }
+        markdownAstCache.set(source, nodes)
+    }
+    return nodes
+}
 
 defineOptions({ name: 'BusMdcRender' })
 
@@ -41,7 +68,7 @@ const renderState = computed(() => {
 
     try {
         return {
-            nodes: normalizeMarkdownTokens(marked.lexer(committedValue.value, { gfm: true })),
+            nodes: parseCachedMarkdownNodes(committedValue.value),
             error: null,
         }
     }

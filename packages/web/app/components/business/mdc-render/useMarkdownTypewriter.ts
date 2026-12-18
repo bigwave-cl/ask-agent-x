@@ -1,12 +1,15 @@
 import type { ComputedRef, Ref, ShallowRef } from 'vue'
 import { useNuxtApp } from '#app'
-import { usePreferredReducedMotion } from '@vueuse/core'
+import { createSharedComposable, usePreferredReducedMotion } from '@vueuse/core'
 import { computed, onScopeDispose, readonly, ref, shallowRef, watch } from 'vue'
 import type {
     MarkdownRenderNode,
     MarkdownTableCell,
 } from './markdownTokens'
 import { useMarkdownTypewriterScheduler } from './useMarkdownTypewriterScheduler'
+
+/** 模块级共享系统减弱动画偏好监听，避免列表场景重复注册媒体查询监听器。 */
+const useSharedPreferredReducedMotion = createSharedComposable(usePreferredReducedMotion)
 
 /** MDC 打字机单次追赶使用的目标帧数。 */
 const typewriterCatchUpFrameCount = 15
@@ -69,7 +72,7 @@ export function useMarkdownTypewriter(
     /** 当前 MDC 实例使用的稳定调度标识。 */
     const taskId = Symbol('mdc-typewriter')
     /** 用户系统的减少动态效果偏好。 */
-    const preferredReducedMotion = usePreferredReducedMotion()
+    const preferredReducedMotion = useSharedPreferredReducedMotion()
     /** 尚未提交给 marked 的最新 Markdown。 */
     const pendingValue = shallowRef(options.sourceValue.value)
     /** 当前已经展示的安全节点单元数。 */
@@ -143,9 +146,9 @@ export function useMarkdownTypewriter(
 
     /** @returns 当前实例是否允许执行渐进节点裁剪。 */
     function shouldAnimate(): boolean {
-        return import.meta.client
+        return options.isEnabled.value
+          && import.meta.client
           && !nuxtApp.isHydrating
-          && options.isEnabled.value
           && preferredReducedMotion.value !== 'reduce'
           && options.sourceValue.value.length <= maxProgressiveSourceLength
     }
@@ -193,11 +196,11 @@ export function useMarkdownTypewriter(
         return !hasCompletedCurrentDocument || pendingValue.value !== options.committedValue.value
     }
 
-    /** 立即提交并完整展示当前最新 Markdown。 */
+    /** 立即提交并完整展示当前最新 Markdown；未启用打字机时跳过全树字符单元统计。 */
     function completeImmediately(): void {
         scheduler.remove(taskId)
         options.committedValue.value = pendingValue.value
-        visibleUnitCount.value = totalUnitCount.value
+        visibleUnitCount.value = options.isEnabled.value ? totalUnitCount.value : 0
         hasCompletedCurrentDocument = true
     }
 
