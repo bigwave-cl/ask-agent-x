@@ -92,6 +92,7 @@ export const askxIconCatalog = [
     { name: 'askx-navigation:chevron-left', category: 'navigation' },
     { name: 'askx-navigation:chevron-right', category: 'navigation' },
     { name: 'askx-navigation:double-chevron-left', category: 'navigation' },
+    { name: 'askx-navigation:double-chevron-down', category: 'navigation' },
     { name: 'askx-navigation:enter', category: 'navigation' },
     { name: 'askx-status:check', category: 'status' },
     { name: 'askx-status:warning', category: 'status' },
