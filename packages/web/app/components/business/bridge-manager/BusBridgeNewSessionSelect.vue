@@ -36,9 +36,12 @@ function select(chatId: string): void { open.value = false; emit('select', chatI
             <Button
                 variant="ghost"
                 size="xs"
-                class="max-w-full justify-start font-normal"
+                class="max-w-full justify-start rounded-full border border-bridge-border-soft bg-card px-3 font-medium text-bridge-ink hover:border-bridge-border hover:bg-bridge-surface-subtle"
             >
-                <Icon name="askx-objects:users" />
+                <Icon
+                    name="askx-objects:users"
+                    class="text-bridge-accent"
+                />
                 <span class="truncate">{{ selected ? `${selected.name}${selected.activeProject ? ` · ${selected.activeProject.name}` : ''}` : t('bridge.chooseGroupProject') }}</span>
             </Button>
         </template>

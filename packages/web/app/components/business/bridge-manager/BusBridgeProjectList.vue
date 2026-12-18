@@ -88,14 +88,15 @@ const filteredProjects = computed(() => {
                     v-model="search"
                     :placeholder="t('bridge.searchProjects')"
                     :aria-label="t('bridge.searchProjects')"
-                    class="h-10 pl-9"
-                    :class="relationMode ? 'bg-card' : 'bg-card/70 dark:bg-card/70'"
+                    class="h-10 rounded-full border-bridge-border pl-9 text-bridge-ink"
+                    :class="relationMode ? 'bg-card' : 'bg-card/85 dark:bg-card/85'"
                 />
             </div>
             <Button
                 :variant="relationMode ? 'outlined' : 'primary'"
                 :size="40"
-                class="w-full sm:ml-auto sm:w-auto"
+                shape="pill"
+                class="bridge-mint-squishy w-full sm:ml-auto sm:w-auto"
                 @click="emit('import')"
             >
                 <Icon name="askx-actions:add" />{{ t('bridge.importProject') }}
@@ -111,12 +112,12 @@ const filteredProjects = computed(() => {
                 <article
                     v-for="project in filteredProjects"
                     :key="project.path"
-                    class="min-w-0 space-y-2.5 overflow-hidden rounded-xl border border-border/60 bg-card/90 p-3.5"
+                    class="min-w-0 space-y-2.5 overflow-hidden rounded-[22px] border-[1.5px] border-bridge-border-soft bg-card p-3.5 shadow-[var(--ds-color-bridge-jelly-shadow)]"
                 >
                     <div class="flex items-start gap-3">
                         <div
-                            class="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/40"
-                            :class="relationMode && activePath === project.path ? 'bg-primary/10 text-ds-text-brand' : 'bg-muted/60 text-muted-foreground'"
+                            class="flex size-9 shrink-0 items-center justify-center rounded-2xl"
+                            :class="relationMode && activePath === project.path ? 'bg-bridge-accent text-bridge-accent-fg' : 'bg-bridge-accent-soft text-bridge-accent'"
                         >
                             <Icon
                                 :name="relationMode && activePath === project.path ? 'askx-objects:folder-open' : 'askx-objects:folder'"
@@ -238,7 +239,7 @@ const filteredProjects = computed(() => {
                         <tr
                             v-for="project in filteredProjects"
                             :key="project.path"
-                            class="border-b border-border/50 last:border-0"
+                            class="border-b border-bridge-border-soft transition-colors last:border-0 hover:bg-bridge-surface-subtle/50"
                         >
                             <td :class="relationMode ? 'px-5 py-4' : 'p-3'">
                                 <div
@@ -248,8 +249,8 @@ const filteredProjects = computed(() => {
                                     <div
                                         class="flex shrink-0 items-center justify-center"
                                         :class="[
-                                            relationMode ? 'size-10 rounded-xl' : 'size-8 rounded-lg border border-border/40',
-                                            relationMode && activePath === project.path ? 'bg-primary/10 text-ds-text-brand' : 'bg-muted/60 text-muted-foreground',
+                                            relationMode ? 'size-10 rounded-2xl' : 'size-9 rounded-2xl',
+                                            relationMode && activePath === project.path ? 'bg-bridge-accent text-bridge-accent-fg' : 'bg-bridge-accent-soft text-bridge-accent',
                                         ]"
                                     >
                                         <Icon

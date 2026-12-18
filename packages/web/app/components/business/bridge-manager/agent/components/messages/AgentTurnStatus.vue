@@ -23,10 +23,10 @@ const label = computed(() => {
 </script>
 
 <template>
-    <div class="min-w-0 px-1 text-xs leading-6 text-muted-foreground">
+    <div class="min-w-0 px-1 text-xs leading-6 text-bridge-muted">
         <button
             type="button"
-            class="inline-flex items-center gap-1.5 rounded-md outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            class="inline-flex items-center gap-1.5 rounded-full border border-bridge-border-soft bg-bridge-surface-subtle/85 px-3 py-1 font-medium text-bridge-muted outline-none transition-colors hover:border-bridge-border hover:text-bridge-ink focus-visible:ring-2 focus-visible:ring-ring"
             :aria-expanded="open"
             :aria-controls="panels.join(' ')"
             @click="emit('toggle')"

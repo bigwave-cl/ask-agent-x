@@ -43,7 +43,7 @@ const { openSettings } = useBridgeSettings()
                     :back-label="t('bridge.sessionsNav')"
                     icon="askx-objects:project-management"
                     :label="pageEyebrow || title"
-                    class="mb-0! min-w-0 flex-1"
+                    class="bridge-page-nav-back mb-0! min-w-0 flex-1"
                 />
                 <Button
                     type="button"
@@ -73,8 +73,8 @@ const { openSettings } = useBridgeSettings()
         v-model:open="open"
         :title="title"
         :description="description"
-        :dialog="{ content: { class: 'h-[min(40rem,90dvh)] sm:max-w-2xl' } }"
-        :drawer="{ content: { class: 'h-[90dvh]' } }"
+        :dialog="{ content: { class: 'bridge-mint-theme h-[min(40rem,90dvh)] rounded-[26px] border-[1.5px] border-bridge-border bg-bridge-surface sm:max-w-2xl' } }"
+        :drawer="{ content: { class: 'bridge-mint-theme h-[90dvh] rounded-t-[26px] border-t-[1.5px] border-bridge-border bg-bridge-surface' } }"
         shell-class="h-full min-h-0"
         header-class="pb-2 md:pb-2"
         body-class="min-h-0 flex flex-1 flex-col px-5 pb-5 pt-2 sm:px-6"
@@ -84,7 +84,7 @@ const { openSettings } = useBridgeSettings()
     >
         <div
             v-if="description"
-            class="mb-5 flex shrink-0 items-start gap-3 rounded-xl bg-muted/50 px-4 py-3"
+            class="mb-5 flex shrink-0 items-start gap-3 rounded-2xl border border-bridge-border-soft bg-bridge-surface-subtle/80 px-4 py-3"
         >
             <Icon
                 name="askx-objects:users"
@@ -103,3 +103,18 @@ const { openSettings } = useBridgeSettings()
         </template>
     </CsResponsiveOverlayDialogDrawer>
 </template>
+
+<style scoped>
+/* 让管理页顶部返回胶囊在浅/深薄荷主题下保持一致的晶莹果冻质感。 */
+.bridge-page-nav-back :deep(a) {
+    border: 1.5px solid var(--ds-color-bridge-border);
+    background-color: var(--ds-color-bridge-surface);
+    color: var(--ds-color-bridge-ink);
+    box-shadow: var(--ds-color-bridge-jelly-shadow);
+}
+
+.bridge-page-nav-back :deep(a:hover) {
+    background-color: var(--ds-color-bridge-surface-subtle);
+    color: var(--ds-color-bridge-ink);
+}
+</style>

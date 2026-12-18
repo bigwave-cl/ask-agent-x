@@ -81,11 +81,11 @@ function complete() { emit('render-complete', { messageId: props.item.id }) }
             :source="item.source"
             :created-at="item.createdAt"
         />
-        <div class="max-w-[92%] rounded-[20px] rounded-tr-md bg-bridge-message-surface px-3.5 py-2.5 text-sm leading-[22px] text-bridge-message-text shadow-sm sm:max-w-[85%] sm:rounded-[22px] sm:px-5 sm:py-3.5">
+        <div class="bridge-mint-user-bubble max-w-[92%] rounded-[24px] rounded-br-[8px] px-4 py-3 text-sm leading-[22px] sm:max-w-[85%] sm:px-5 sm:py-3.5">
             <ul
                 v-if="previewAttachments.length"
-                class="flex flex-wrap gap-1.5"
-                :class="{ 'mb-2': item.content }"
+                class="flex flex-wrap gap-2"
+                :class="{ 'mb-2.5': item.content }"
                 :aria-label="t('bridge.conversation.attachments.list')"
             >
                 <li
@@ -97,7 +97,7 @@ function complete() { emit('render-complete', { messageId: props.item.id }) }
                         type="button"
                         variant="ghost"
                         size="xs"
-                        class="h-auto max-w-full justify-start gap-1.5 rounded-lg border border-ds-auth-border bg-ds-text-white/8 px-2 py-1 text-left font-normal text-bridge-message-text hover:border-ds-text-white/30 hover:bg-ds-text-white/15 hover:text-bridge-message-text"
+                        class="h-auto max-w-full justify-start gap-2 rounded-xl border border-white/35 bg-white/18 px-2.5 py-1.5 text-left font-medium text-white backdrop-blur-xs hover:border-white/55 hover:bg-white/28 hover:text-white"
                         :aria-label="t('bridge.conversation.attachments.preview.open', { name: attachment.name })"
                         :title="attachment.name"
                         @click="openMessageAttachmentPreview(index, $event)"
@@ -106,13 +106,14 @@ function complete() { emit('render-complete', { messageId: props.item.id }) }
                             v-if="attachment.thumbnailUrl"
                             :src="attachment.thumbnailUrl"
                             :alt="attachment.name"
-                            class="size-5 shrink-0 rounded object-cover"
+                            class="size-8 shrink-0 rounded-lg object-cover ring-1 ring-white/40"
                             loading="lazy"
+                            decoding="async"
                         >
                         <Icon
                             v-else
                             :name="resolvePreviewFileIcon(attachment.name, attachment.kind)"
-                            class="size-3.5 shrink-0"
+                            class="size-4 shrink-0"
                             aria-hidden="true"
                         />
                         <span class="truncate">{{ attachment.name }}</span>
@@ -135,7 +136,10 @@ function complete() { emit('render-complete', { messageId: props.item.id }) }
     </div>
     <div
         v-else-if="item.kind === 'message' || process"
-        class="min-w-0 overflow-x-hidden px-1 py-1 text-sm leading-[22px]"
+        class="min-w-0 overflow-x-hidden text-sm leading-[22px]"
+        :class="process
+            ? 'px-1 py-1 text-bridge-muted'
+            : 'rounded-[24px] rounded-bl-[8px] border-[1.5px] border-bridge-border bg-card px-4 py-3.5 text-bridge-ink shadow-[var(--ds-color-bridge-jelly-shadow)] sm:px-5'"
     >
         <BusMdcRender
             :value="item.content"

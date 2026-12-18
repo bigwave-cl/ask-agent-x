@@ -90,13 +90,14 @@ function formatUpdatedAt(value?: string | null): string {
                         v-model="search"
                         :placeholder="t('bridge.searchGroups')"
                         :aria-label="t('bridge.searchGroups')"
-                        class="h-10 bg-card/70 pl-9 dark:bg-card/70"
+                        class="h-10 rounded-full border-bridge-border bg-card/85 pl-9 text-bridge-ink dark:bg-card/85"
                     />
                 </div>
                 <Button
                     variant="outlined"
                     :size="40"
-                    class="w-full sm:ml-auto sm:w-auto"
+                    shape="pill"
+                    class="bridge-mint-squishy w-full border-bridge-border bg-card text-bridge-ink hover:bg-bridge-surface-subtle sm:ml-auto sm:w-auto"
                     :disabled="syncing"
                     @click="emit('sync')"
                 >
@@ -117,7 +118,7 @@ function formatUpdatedAt(value?: string | null): string {
                     <article
                         v-for="group in groups"
                         :key="group.chatId"
-                        class="min-w-0 overflow-hidden rounded-xl border border-border/60 bg-card/90 p-3.5"
+                        class="min-w-0 overflow-hidden rounded-[22px] border-[1.5px] border-bridge-border-soft bg-card p-3.5 shadow-[var(--ds-color-bridge-jelly-shadow)]"
                     >
                         <div class="flex items-start justify-between gap-3">
                             <button
@@ -126,21 +127,22 @@ function formatUpdatedAt(value?: string | null): string {
                                 :aria-label="`${t('bridge.projectSettings')} · ${group.name}`"
                                 @click="emit('settings', group.chatId)"
                             >
-                                <span class="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/40 bg-muted/60 text-muted-foreground">
+                                <span class="flex size-9 shrink-0 items-center justify-center rounded-2xl bg-bridge-accent-soft text-bridge-accent">
                                     <Icon
                                         name="askx-objects:users"
                                         class="size-4"
                                     />
                                 </span>
                                 <span class="min-w-0 flex-1 space-y-0.5">
-                                    <span class="block truncate text-sm font-medium text-foreground">{{ group.name }}</span>
-                                    <span class="block truncate font-mono text-xs text-muted-foreground">{{ group.chatId }}</span>
+                                    <span class="block truncate text-sm font-semibold text-bridge-ink">{{ group.name }}</span>
+                                    <span class="block truncate font-mono text-xs text-bridge-muted">{{ group.chatId }}</span>
                                 </span>
                             </button>
                             <Button
                                 variant="outlined"
                                 :size="36"
-                                class="shrink-0"
+                                shape="pill"
+                                class="bridge-mint-squishy shrink-0 border-bridge-border bg-bridge-surface-subtle/80 text-bridge-ink hover:bg-bridge-accent-soft"
                                 :aria-label="`${t('bridge.projectSettings')} · ${group.name}`"
                                 @click="emit('settings', group.chatId)"
                             >
@@ -150,7 +152,7 @@ function formatUpdatedAt(value?: string | null): string {
                                 />{{ t('bridge.settingsNav') }}
                             </Button>
                         </div>
-                        <p class="mt-2.5 border-t border-border/50 pt-2 text-xs text-muted-foreground">
+                        <p class="mt-2.5 border-t border-dashed border-bridge-border-soft pt-2 text-xs text-bridge-muted">
                             {{ t('bridge.updatedAt') }} · {{ formatUpdatedAt(group.updatedAt) }}
                         </p>
                     </article>
@@ -199,24 +201,24 @@ function formatUpdatedAt(value?: string | null): string {
                             <tr
                                 v-for="group in groups"
                                 :key="group.chatId"
-                                class="border-b border-border/50 last:border-0"
+                                class="border-b border-bridge-border-soft transition-colors last:border-0 hover:bg-bridge-surface-subtle/50"
                             >
                                 <td class="px-3 py-3">
                                     <button
                                         type="button"
-                                        class="group flex w-full min-w-0 items-center gap-3 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                        class="group flex w-full min-w-0 items-center gap-3 rounded-2xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                         :aria-label="`${t('bridge.projectSettings')} · ${group.name}`"
                                         @click="emit('settings', group.chatId)"
                                     >
-                                        <span class="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/40 bg-muted/60 text-muted-foreground group-hover:text-ds-text-brand">
+                                        <span class="flex size-9 shrink-0 items-center justify-center rounded-2xl bg-bridge-accent-soft text-bridge-accent">
                                             <Icon
                                                 name="askx-objects:users"
                                                 class="size-4"
                                             />
                                         </span>
                                         <span class="min-w-0 flex-1 space-y-1">
-                                            <span class="block truncate text-sm font-medium text-foreground">{{ group.name }}</span>
-                                            <span class="block truncate font-mono text-xs text-muted-foreground">{{ group.chatId }}</span>
+                                            <span class="block truncate text-sm font-semibold text-bridge-ink">{{ group.name }}</span>
+                                            <span class="block truncate font-mono text-xs text-bridge-muted">{{ group.chatId }}</span>
                                         </span>
                                     </button>
                                 </td>

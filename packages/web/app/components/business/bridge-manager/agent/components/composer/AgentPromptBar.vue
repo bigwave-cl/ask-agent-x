@@ -144,7 +144,7 @@ defineExpose({ focus: () => input.value?.focus() })
                 ><span class="size-1.5 rounded-full bg-muted-foreground/50" />{{ t(`bridge.conversation.${connection}`) }}</span>
             </div>
             <form
-                class="rounded-[20px] border border-border/70 bg-card p-2 shadow-sm transition-[border-color,box-shadow] hover:border-border focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/10"
+                class="rounded-[26px] border-[1.5px] border-bridge-border bg-bridge-surface-subtle/75 p-2.5 shadow-[var(--ds-color-bridge-jelly-shadow)] transition-[border-color,box-shadow] hover:border-bridge-accent/55 focus-within:border-bridge-accent focus-within:ring-2 focus-within:ring-bridge-accent/20"
                 @submit.prevent="canSend && send()"
             >
                 <ul
@@ -221,7 +221,7 @@ defineExpose({ focus: () => input.value?.focus() })
                         type="button"
                         variant="ghost"
                         size="icon-lg"
-                        class="rounded-[8px]"
+                        class="rounded-full border border-bridge-border-soft bg-card text-bridge-muted hover:border-bridge-border hover:bg-bridge-surface-subtle hover:text-bridge-ink"
                         :disabled="!canCompose"
                         :aria-label="t('bridge.conversation.attachments.choose')"
                         :title="t('bridge.conversation.attachments.choose')"
@@ -229,38 +229,38 @@ defineExpose({ focus: () => input.value?.focus() })
                     >
                         <Icon
                             name="askx-actions:paperclip"
-                            class="text-muted-foreground"
+                            class="size-4"
                         />
                     </Button>
                     <span
                         v-if="readOnly"
-                        class="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground"
+                        class="ml-auto flex items-center gap-1.5 rounded-full border border-bridge-border-soft bg-card px-3 py-1 text-xs font-medium text-bridge-muted"
                     ><Icon name="askx-status:lock" />{{ t('bridge.readOnly') }}</span>
                     <Button
                         v-if="canStop"
                         type="button"
                         size="icon-lg"
-                        class="rounded-[8px]"
+                        class="bridge-mint-squishy rounded-full bg-bridge-accent text-bridge-accent-fg hover:bg-bridge-accent-hover"
                         :aria-label="t('bridge.conversation.stop')"
                         @click="interrupt()"
                     >
                         <Icon
                             name="askx-actions:stop"
-                            class="text-white"
+                            class="text-bridge-accent-fg"
                         />
                     </Button>
                     <Button
                         v-else
                         type="submit"
                         size="icon-lg"
-                        class="rounded-[8px]"
+                        class="bridge-mint-squishy rounded-full bg-bridge-accent text-bridge-accent-fg hover:bg-bridge-accent-hover"
                         :disabled="!canSend"
                         :aria-label="t('bridge.send')"
                     >
                         <Icon
                             :name="submitting ? 'askx-status:loading' : 'askx-navigation:arrow-up'"
                             :class="{ 'animate-spin': submitting }"
-                            class="text-white"
+                            class="text-bridge-accent-fg"
                         />
                     </Button>
                 </div>

@@ -1,16 +1,20 @@
 <script setup lang="ts">
+import { createSharedComposable } from '@vueuse/core'
 import type { BridgeConversationSource } from '@askx/module-feishu-bridge/conversation-contract'
 import { useResponsiveOverlayViewport } from '@/components/common/responsive-overlay/useResponsiveOverlayViewport'
 import Tooltip from '@/components/ui/tooltip/Tooltip.vue'
 import TooltipTrigger from '@/components/ui/tooltip/TooltipTrigger.vue'
 import TooltipContent from '@/components/ui/tooltip/TooltipContent.vue'
 
+/** 跨头像实例共享桌面断点查询，避免消息列表内重复注册媒体查询。 */
+const useSharedAvatarViewport = createSharedComposable(() => useResponsiveOverlayViewport('(min-width: 768px)'))
+
 /** 来源属于单条用户消息。 */
 const props = defineProps<{ source?: BridgeConversationSource, createdAt?: string | null }>()
 /** 浮层支持鼠标、键盘与触屏点击。 */
 const open = ref(false)
 /** 窄屏来源浮层改为下方右对齐展开，避免向左超出屏幕边界。 */
-const { isDesktop } = useResponsiveOverlayViewport('(min-width: 768px)')
+const { isDesktop } = useSharedAvatarViewport()
 /** 远端头像失效后保持稳定回退。 */
 const imageFailed = ref(false)
 /** 翻译与时间格式。 */
@@ -46,12 +50,14 @@ watch(() => [props.source?.senderId, props.source?.avatarUrl], () => { imageFail
                 :aria-label="`${name} · ${t('bridge.conversation.source')}`"
                 @click="open = !open"
             >
-                <span class="max-w-48 truncate rounded-full bg-bridge-message-label px-2.5 py-1 text-[11px] leading-4 text-bridge-message-label-text">{{ name }}</span>
-                <span class="inline-flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-full border border-bridge-process-border bg-bridge-message-label text-bridge-message-label-text">
+                <span class="max-w-48 truncate rounded-full border border-bridge-border-soft bg-bridge-message-label px-2.5 py-0.5 text-[11px] font-medium leading-4 text-bridge-message-label-text">{{ name }}</span>
+                <span class="inline-flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-full border border-bridge-border bg-bridge-message-label font-semibold text-bridge-message-label-text">
                     <img
                         v-if="avatar"
                         :src="avatar"
                         :alt="name"
+                        loading="lazy"
+                        decoding="async"
                         class="size-full object-cover"
                         referrerpolicy="no-referrer"
                         @error="imageFailed = true"

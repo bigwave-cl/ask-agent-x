@@ -16,7 +16,7 @@ const { openSettings } = useBridgeSettings()
 
 <template>
     <nav
-        class="hidden shrink-0 items-center gap-1 border-b bg-card/90 px-2 py-2 supports-backdrop-filter:bg-card/55 supports-backdrop-filter:backdrop-blur-xs lg:flex lg:w-16 lg:flex-col lg:rounded-[20px] lg:border lg:border-border/60 lg:py-2.5 lg:shadow-sm [@media(prefers-reduced-transparency:reduce)]:bg-card! [@media(prefers-reduced-transparency:reduce)]:backdrop-filter-none!"
+        class="hidden shrink-0 items-center gap-1 border-b border-bridge-border bg-bridge-nav-surface px-2 py-2 supports-backdrop-filter:backdrop-blur-md lg:flex lg:w-[4.25rem] lg:flex-col lg:rounded-[26px] lg:border-[1.5px] lg:border-bridge-border lg:py-3 lg:shadow-[var(--ds-color-bridge-jelly-shadow)] [@media(prefers-reduced-transparency:reduce)]:bg-card! [@media(prefers-reduced-transparency:reduce)]:backdrop-filter-none!"
         :aria-label="t('common.bridgeNav')"
     >
         <Tooltip>
@@ -26,6 +26,7 @@ const { openSettings } = useBridgeSettings()
                     variant="ghost"
                     :size="42"
                     :square="true"
+                    class="bridge-mint-squishy rounded-2xl border border-bridge-border-soft bg-bridge-surface/80 text-bridge-muted hover:border-bridge-border hover:bg-bridge-surface-subtle hover:text-bridge-ink"
                     :aria-label="t('common.home')"
                 >
                     <NuxtLink :to="localePath('/')"><Icon
@@ -53,7 +54,10 @@ const { openSettings } = useBridgeSettings()
                     :size="42"
                     :square="true"
                     :aria-label="entry.label"
-                    :class="entry.selected ? 'bg-muted text-primary' : ''"
+                    class="bridge-mint-squishy rounded-2xl border"
+                    :class="entry.selected
+                        ? 'border-transparent bg-bridge-accent text-bridge-accent-fg hover:bg-bridge-accent-hover hover:text-bridge-accent-fg'
+                        : 'border-bridge-border-soft bg-bridge-surface/80 text-bridge-muted hover:border-bridge-border hover:bg-bridge-surface-subtle hover:text-bridge-ink'"
                 >
                     <NuxtLink
                         :to="localePath(entry.path)"
@@ -75,7 +79,7 @@ const { openSettings } = useBridgeSettings()
                     variant="ghost"
                     :size="42"
                     :square="true"
-                    class="ml-auto lg:ml-0 lg:mt-auto"
+                    class="bridge-mint-squishy ml-auto rounded-2xl border border-bridge-border-soft bg-bridge-surface/80 text-bridge-muted hover:border-bridge-border hover:bg-bridge-surface-subtle hover:text-bridge-ink lg:ml-0 lg:mt-auto"
                     :aria-label="t('bridge.serviceSettings')"
                     @click="openSettings()"
                 >

@@ -15,11 +15,7 @@ provideBridgeProjectSettings(control)
 <template>
     <TooltipProvider :delay-duration="150">
         <div
-            class="grid h-dvh min-h-0 grid-rows-1 overflow-hidden bg-background text-foreground lg:grid-cols-[4rem_minmax(0,1fr)] lg:gap-2 lg:p-2
-                bg-linear-135 from-[color:color-mix(in_srgb,color-mix(in_srgb,var(--background)_92%,var(--foreground))_96%,var(--warning))]
-                to-[color:color-mix(in_srgb,color-mix(in_srgb,var(--background)_90%,var(--foreground))_88%,var(--ds-color-special-signal-default))]
-                dark:from-[color:color-mix(in_srgb,color-mix(in_srgb,var(--ds-color-bg-surface-elevated)_72%,var(--background))_98%,var(--warning))]
-                dark:to-[color:color-mix(in_srgb,color-mix(in_srgb,var(--ds-color-bg-surface-elevated)_72%,var(--background))_91%,var(--ds-color-special-signal-default))]"
+            class="bridge-mint-theme bridge-mint-canvas grid h-dvh min-h-0 grid-rows-1 overflow-hidden text-bridge-ink lg:grid-cols-[4.25rem_minmax(0,1fr)] lg:gap-3 lg:p-3"
         >
             <CsBridgeLayoutSidebar :management="management" />
             <main class="h-full min-h-0 min-w-0">

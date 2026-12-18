@@ -200,15 +200,18 @@ onUnmounted(() => { active = false; navigationGeneration++ })
 <template>
     <div class="bridge-manager h-full min-h-0 min-w-0 overflow-hidden text-foreground">
         <section
-            class="grid h-full min-h-0 min-w-0 grid-cols-1 lg:grid-cols-[clamp(17rem,21vw,20rem)_minmax(0,1fr)] lg:gap-2"
+            class="grid h-full min-h-0 min-w-0 grid-cols-1 lg:grid-cols-[clamp(17.5rem,21.5vw,20.5rem)_minmax(0,1fr)] lg:gap-3"
         >
             <aside
-                class="hidden min-h-0 min-w-0 flex-col gap-2 lg:flex"
+                class="hidden min-h-0 min-w-0 flex-col gap-3 lg:flex"
             >
-                <header class="flex shrink-0 items-center gap-3 rounded-xl border border-border/60 bg-card px-4 py-3 lg:rounded-[20px] lg:shadow-sm">
+                <header class="flex shrink-0 items-center gap-3 rounded-2xl border-[1.5px] border-bridge-border bg-bridge-surface px-4 py-3 supports-backdrop-filter:backdrop-blur-md lg:rounded-[26px] lg:shadow-[var(--ds-color-bridge-jelly-shadow)] [@media(prefers-reduced-transparency:reduce)]:bg-card!">
+                    <div class="flex size-9 shrink-0 items-center justify-center rounded-2xl bg-bridge-accent text-xs font-bold text-bridge-accent-fg">
+                        AX
+                    </div>
                     <div class="min-w-0">
                         <div class="flex items-center gap-1.5">
-                            <p class="truncate text-base font-semibold">
+                            <p class="truncate text-base font-bold text-bridge-ink">
                                 {{ t('common.bridgeNav') }}
                             </p>
                             <Tooltip>
@@ -227,21 +230,21 @@ onUnmounted(() => { active = false; navigationGeneration++ })
                                 <TooltipContent>{{ statusLabel }}</TooltipContent>
                             </Tooltip>
                         </div>
-                        <p class="truncate text-xs text-muted-foreground">
+                        <p class="truncate text-xs text-bridge-muted">
                             {{ t('bridge.managerEyebrow') }}
                         </p>
                     </div>
                     <Button
                         size="icon"
                         shape="pill"
-                        class="ml-auto"
+                        class="bridge-mint-squishy ml-auto bg-bridge-accent text-bridge-accent-fg hover:bg-bridge-accent-hover"
                         :aria-label="t('bridge.newSession')"
                         @click="createThread()"
                     >
                         <Icon name="askx-actions:add" />
                     </Button>
                 </header>
-                <div class="flex min-h-0 flex-1 flex-col rounded-xl border border-border/60 bg-card/90 supports-backdrop-filter:bg-card/55 supports-backdrop-filter:backdrop-blur-xs lg:rounded-[20px] lg:shadow-sm [@media(prefers-reduced-transparency:reduce)]:bg-card! [@media(prefers-reduced-transparency:reduce)]:backdrop-filter-none!">
+                <div class="flex min-h-0 flex-1 flex-col rounded-2xl border-[1.5px] border-bridge-border bg-bridge-surface supports-backdrop-filter:backdrop-blur-md lg:rounded-[26px] lg:shadow-[var(--ds-color-bridge-jelly-shadow)] [@media(prefers-reduced-transparency:reduce)]:bg-card! [@media(prefers-reduced-transparency:reduce)]:backdrop-filter-none!">
                     <BusBridgeCatalogTree
                         v-model:ordered-groups="orderedGroups"
                         :catalog-loaded="catalogLoaded"
@@ -270,17 +273,20 @@ onUnmounted(() => { active = false; navigationGeneration++ })
                 :should-scale-background="false"
                 :handle-only="true"
             >
-                <DrawerContent class="flex h-dvh max-h-dvh w-[min(85vw,20rem)] max-w-none flex-col overflow-hidden rounded-r-2xl border-r border-border/60 bg-card p-0 lg:hidden">
+                <DrawerContent class="bridge-mint-theme flex h-dvh max-h-dvh w-[min(85vw,20rem)] max-w-none flex-col overflow-hidden rounded-r-[26px] border-r-[1.5px] border-bridge-border bg-bridge-surface p-0 lg:hidden">
                     <DrawerTitle class="sr-only">
                         {{ t('common.bridgeNav') }}
                     </DrawerTitle>
                     <DrawerDescription class="sr-only">
                         {{ t('bridge.managerEyebrow') }}
                     </DrawerDescription>
-                    <header class="flex shrink-0 items-center gap-3 border-b border-border/60 px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
+                    <header class="flex shrink-0 items-center gap-3 border-b border-dashed border-bridge-border px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
+                        <div class="flex size-9 shrink-0 items-center justify-center rounded-2xl bg-bridge-accent text-xs font-bold text-bridge-accent-fg">
+                            AX
+                        </div>
                         <div class="min-w-0 flex-1">
                             <div class="flex items-center gap-2">
-                                <p class="truncate text-base font-semibold">
+                                <p class="truncate text-base font-bold text-bridge-ink">
                                     {{ t('common.bridgeNav') }}
                                 </p>
                                 <span
@@ -289,13 +295,14 @@ onUnmounted(() => { active = false; navigationGeneration++ })
                                     aria-hidden="true"
                                 />
                             </div>
-                            <p class="truncate text-xs text-muted-foreground">
+                            <p class="truncate text-xs text-bridge-muted">
                                 {{ statusLabel }}
                             </p>
                         </div>
                         <Button
                             variant="ghost"
                             size="icon"
+                            class="rounded-full text-bridge-muted hover:bg-bridge-surface-subtle hover:text-bridge-ink"
                             :aria-label="t('common.closeNavigation')"
                             @click="mobileDrawerOpen = false"
                         >
@@ -324,13 +331,13 @@ onUnmounted(() => { active = false; navigationGeneration++ })
                     />
 
                     <nav
-                        class="grid shrink-0 grid-cols-4 gap-1 border-t border-border/60 bg-muted/40 p-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+                        class="grid shrink-0 grid-cols-4 gap-1 border-t border-dashed border-bridge-border bg-bridge-surface-subtle/85 p-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
                         :aria-label="t('common.bridgeNav')"
                     >
                         <Button
                             as-child
                             variant="ghost"
-                            class="h-auto min-w-0 flex-col gap-1 rounded-xl px-1 py-1.5 text-[11px] font-medium text-muted-foreground"
+                            class="h-auto min-w-0 flex-col gap-1 rounded-2xl px-1 py-1.5 text-[11px] font-medium text-bridge-muted hover:bg-bridge-surface/70 hover:text-bridge-ink"
                         >
                             <NuxtLink
                                 :to="localePath('/')"
@@ -345,7 +352,7 @@ onUnmounted(() => { active = false; navigationGeneration++ })
                         </Button>
                         <Button
                             variant="ghost"
-                            class="h-auto min-w-0 flex-col gap-1 rounded-xl bg-card px-1 py-1.5 text-[11px] font-medium text-primary shadow-2xs"
+                            class="h-auto min-w-0 flex-col gap-1 rounded-2xl bg-bridge-surface px-1 py-1.5 text-[11px] font-bold text-bridge-accent shadow-xs"
                             aria-current="page"
                             @click="mobileDrawerOpen = false"
                         >
@@ -358,7 +365,7 @@ onUnmounted(() => { active = false; navigationGeneration++ })
                         <Button
                             as-child
                             variant="ghost"
-                            class="h-auto min-w-0 flex-col gap-1 rounded-xl px-1 py-1.5 text-[11px] font-medium text-muted-foreground"
+                            class="h-auto min-w-0 flex-col gap-1 rounded-2xl px-1 py-1.5 text-[11px] font-medium text-bridge-muted hover:bg-bridge-surface/70 hover:text-bridge-ink"
                         >
                             <NuxtLink
                                 :to="localePath('/bridge/management')"
@@ -373,7 +380,7 @@ onUnmounted(() => { active = false; navigationGeneration++ })
                         </Button>
                         <Button
                             variant="ghost"
-                            class="h-auto min-w-0 flex-col gap-1 rounded-xl px-1 py-1.5 text-[11px] font-medium text-muted-foreground"
+                            class="h-auto min-w-0 flex-col gap-1 rounded-2xl px-1 py-1.5 text-[11px] font-medium text-bridge-muted hover:bg-bridge-surface/70 hover:text-bridge-ink"
                             @click="openSettingsFromDrawer"
                         >
                             <Icon
@@ -398,7 +405,7 @@ onUnmounted(() => { active = false; navigationGeneration++ })
                         type="button"
                         variant="ghost"
                         size="icon"
-                        class="relative shrink-0 lg:hidden"
+                        class="relative shrink-0 rounded-2xl border border-bridge-border bg-bridge-surface-subtle/80 text-bridge-ink lg:hidden"
                         :aria-label="t('common.openNavigation')"
                         @click="mobileDrawerOpen = true"
                     >
@@ -407,7 +414,7 @@ onUnmounted(() => { active = false; navigationGeneration++ })
                             class="size-5"
                         />
                         <span
-                            class="absolute right-1.5 top-1.5 size-2 rounded-full ring-2 ring-background"
+                            class="absolute right-1.5 top-1.5 size-2 rounded-full ring-2 ring-bridge-surface"
                             :class="statusIndicator.colorClass"
                             aria-hidden="true"
                         />
@@ -418,7 +425,7 @@ onUnmounted(() => { active = false; navigationGeneration++ })
                         type="button"
                         size="icon"
                         shape="pill"
-                        class="shrink-0 lg:hidden"
+                        class="bridge-mint-squishy shrink-0 bg-bridge-accent text-bridge-accent-fg hover:bg-bridge-accent-hover lg:hidden"
                         :aria-label="t('bridge.newSession')"
                         @click="createThread()"
                     >

@@ -88,13 +88,27 @@
   --ds-color-special-ice-text: #17424a;
   --ds-color-special-signal-default: #9bb8dc;
 
-  /* 桥接消息卡片采用视频参考的深紫气泡与浅色身份标签。 */
-  --ds-color-bridge-message-surface: #292541;
-  --ds-color-bridge-message-text: #f4f1ff;
-  --ds-color-bridge-message-label: #eeebfa;
-  --ds-color-bridge-message-label-text: #514977;
-  --ds-color-bridge-process-surface: #f7f6fb;
-  --ds-color-bridge-process-border: #e7e4f0;
+  /* 桥接 M1 薄荷海盐苏打主题令牌（浅色） */
+  --ds-color-bridge-canvas: #ecf8ff;
+  --ds-color-bridge-surface: rgba(255, 255, 255, 0.92);
+  --ds-color-bridge-surface-subtle: #e6f6f5;
+  --ds-color-bridge-nav-surface: rgba(255, 255, 255, 0.84);
+  --ds-color-bridge-border: #bce8ea;
+  --ds-color-bridge-border-soft: rgba(188, 232, 234, 0.72);
+  --ds-color-bridge-ink: #12343e;
+  --ds-color-bridge-muted: #527e89;
+  --ds-color-bridge-accent: #10b981;
+  --ds-color-bridge-accent-hover: #059669;
+  --ds-color-bridge-accent-sky: #0ea5e9;
+  --ds-color-bridge-accent-soft: #d5f6eb;
+  --ds-color-bridge-accent-fg: #ffffff;
+  --ds-color-bridge-message-surface: #10b981;
+  --ds-color-bridge-message-text: #ffffff;
+  --ds-color-bridge-message-label: #d5f6eb;
+  --ds-color-bridge-message-label-text: #0f5c4d;
+  --ds-color-bridge-process-surface: #e8f7f6;
+  --ds-color-bridge-process-border: #bce8ea;
+  --ds-color-bridge-jelly-shadow: 0 12px 26px -12px rgba(14, 165, 233, 0.22), inset 0 2px 0 rgba(255, 255, 255, 0.95);
 
   /* shadcn semantic mapping */
   --radius: 0.75rem;
@@ -176,12 +190,27 @@ html.dark {
   --ds-color-special-ice-shadow: #3f6f78;
   --ds-color-special-ice-text: #102f35;
   --ds-color-special-signal-default: #87a9d3;
-  --ds-color-bridge-message-surface: #302a4a;
-  --ds-color-bridge-message-text: #f4f1ff;
-  --ds-color-bridge-message-label: #373148;
-  --ds-color-bridge-message-label-text: #e4dcff;
-  --ds-color-bridge-process-surface: #1c1925;
-  --ds-color-bridge-process-border: #393247;
+  /* 桥接 M1 薄荷海盐苏打主题令牌（深色） */
+  --ds-color-bridge-canvas: #0b1623;
+  --ds-color-bridge-surface: #122234;
+  --ds-color-bridge-surface-subtle: #182e46;
+  --ds-color-bridge-nav-surface: #101f31;
+  --ds-color-bridge-border: #254661;
+  --ds-color-bridge-border-soft: rgba(37, 70, 97, 0.78);
+  --ds-color-bridge-ink: #e8fbff;
+  --ds-color-bridge-muted: #8bb8c8;
+  --ds-color-bridge-accent: #2dd4bf;
+  --ds-color-bridge-accent-hover: #5eead4;
+  --ds-color-bridge-accent-sky: #38bdf8;
+  --ds-color-bridge-accent-soft: rgba(45, 212, 191, 0.17);
+  --ds-color-bridge-accent-fg: #04221e;
+  --ds-color-bridge-message-surface: #0d9488;
+  --ds-color-bridge-message-text: #ffffff;
+  --ds-color-bridge-message-label: #183449;
+  --ds-color-bridge-message-label-text: #99f6e4;
+  --ds-color-bridge-process-surface: #162a40;
+  --ds-color-bridge-process-border: #284b68;
+  --ds-color-bridge-jelly-shadow: 0 14px 30px -14px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   --ds-color-danger-default: #f95244;
   --ds-color-danger-hover: #ff7d6d;
   --ds-color-danger-active: #f1271e;
@@ -248,6 +277,19 @@ html.dark.theme-rose {
   --color-success-soft: var(--success-soft);
   --color-warning: var(--warning);
   --color-warning-soft: var(--warning-soft);
+  --color-bridge-canvas: var(--ds-color-bridge-canvas);
+  --color-bridge-surface: var(--ds-color-bridge-surface);
+  --color-bridge-surface-subtle: var(--ds-color-bridge-surface-subtle);
+  --color-bridge-nav-surface: var(--ds-color-bridge-nav-surface);
+  --color-bridge-border: var(--ds-color-bridge-border);
+  --color-bridge-border-soft: var(--ds-color-bridge-border-soft);
+  --color-bridge-ink: var(--ds-color-bridge-ink);
+  --color-bridge-muted: var(--ds-color-bridge-muted);
+  --color-bridge-accent: var(--ds-color-bridge-accent);
+  --color-bridge-accent-hover: var(--ds-color-bridge-accent-hover);
+  --color-bridge-accent-sky: var(--ds-color-bridge-accent-sky);
+  --color-bridge-accent-soft: var(--ds-color-bridge-accent-soft);
+  --color-bridge-accent-fg: var(--ds-color-bridge-accent-fg);
   --color-bridge-message-surface: var(--ds-color-bridge-message-surface);
   --color-bridge-message-text: var(--ds-color-bridge-message-text);
   --color-bridge-message-label: var(--ds-color-bridge-message-label);
@@ -365,5 +407,95 @@ html.dark.theme-rose {
   ::selection {
     color: var(--ds-color-text-primary);
     background: var(--ds-color-brand-active);
+  }
+}
+
+/* Bridge 专属 M1 薄荷海盐苏打主题作用域，不污染非 Bridge 路由。 */
+.bridge-mint-theme {
+  font-family: "SF Pro Rounded", "Hiragino Maru Gothic ProN", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --background: var(--ds-color-bridge-canvas);
+  --foreground: var(--ds-color-bridge-ink);
+  --card: #ffffff;
+  --card-foreground: var(--ds-color-bridge-ink);
+  --popover: #ffffff;
+  --popover-foreground: var(--ds-color-bridge-ink);
+  --primary: var(--ds-color-bridge-accent);
+  --primary-foreground: var(--ds-color-bridge-accent-fg);
+  --secondary: var(--ds-color-bridge-surface-subtle);
+  --secondary-foreground: var(--ds-color-bridge-ink);
+  --muted: var(--ds-color-bridge-surface-subtle);
+  --muted-foreground: var(--ds-color-bridge-muted);
+  --accent: var(--ds-color-bridge-accent-soft);
+  --accent-foreground: var(--ds-color-bridge-ink);
+  --border: var(--ds-color-bridge-border);
+  --input: var(--ds-color-bridge-border);
+  --ring: var(--ds-color-bridge-accent);
+  --ds-color-brand-default: #10b981;
+  --ds-color-brand-hover: #059669;
+  --ds-color-brand-active: #10b981;
+  --ds-color-brand-focus: #10b981;
+  --ds-color-text-brand: #059669;
+  --ds-color-bg-page: var(--ds-color-bridge-canvas);
+  --ds-color-bg-surface: #ffffff;
+  --ds-color-bg-surface-subtle: var(--ds-color-bridge-surface-subtle);
+  --ds-color-bg-surface-raised: var(--ds-color-bridge-accent-soft);
+  --ds-color-bg-surface-elevated: #ffffff;
+  --ds-color-text-primary: var(--ds-color-bridge-ink);
+  --ds-color-text-secondary: #1e4b57;
+  --ds-color-text-tertiary: var(--ds-color-bridge-muted);
+  --ds-color-text-helper: var(--ds-color-bridge-muted);
+  --ds-color-border-subtle-10: rgba(18, 52, 62, 0.12);
+  --ds-color-border-subtle-20: rgba(18, 52, 62, 0.22);
+}
+
+html.dark .bridge-mint-theme {
+  --card: #122234;
+  --popover: #162a40;
+  --ds-color-brand-default: #0d9488;
+  --ds-color-brand-hover: #14b8a6;
+  --ds-color-brand-active: #0f766e;
+  --ds-color-brand-focus: #2dd4bf;
+  --ds-color-text-brand: #2dd4bf;
+  --ds-color-bg-surface: #122234;
+  --ds-color-bg-surface-elevated: #182e46;
+  --ds-color-text-secondary: #cbeff6;
+  --ds-color-border-subtle-10: rgba(139, 184, 200, 0.16);
+  --ds-color-border-subtle-20: rgba(139, 184, 200, 0.28);
+}
+
+.bridge-mint-canvas {
+  background-color: var(--ds-color-bridge-canvas);
+  background-image:
+    radial-gradient(circle at 16% 18%, rgba(56, 189, 248, 0.26), transparent 40%),
+    radial-gradient(circle at 84% 22%, rgba(16, 185, 129, 0.22), transparent 42%),
+    radial-gradient(circle at 52% 92%, rgba(250, 204, 21, 0.14), transparent 42%);
+}
+
+html.dark .bridge-mint-canvas {
+  background-color: var(--ds-color-bridge-canvas);
+  background-image:
+    radial-gradient(circle at 16% 14%, rgba(45, 212, 191, 0.18), transparent 42%),
+    radial-gradient(circle at 86% 80%, rgba(56, 189, 248, 0.16), transparent 44%);
+}
+
+.bridge-mint-user-bubble {
+  background: linear-gradient(135deg, #10b981, #0ea5e9);
+  color: #ffffff;
+  box-shadow: 0 10px 24px -10px rgba(14, 165, 233, 0.36), inset 0 1.5px 0 rgba(255, 255, 255, 0.35);
+}
+
+html.dark .bridge-mint-user-bubble {
+  background: linear-gradient(135deg, #0d9488, #0284c7);
+  color: #ffffff;
+  box-shadow: 0 12px 26px -12px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bridge-mint-squishy {
+    transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  .bridge-mint-squishy:active:not(:disabled) {
+    transform: scale(0.95);
   }
 }

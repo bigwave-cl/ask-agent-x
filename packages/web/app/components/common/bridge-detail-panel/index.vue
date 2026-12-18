@@ -1,7 +1,12 @@
 <template>
     <section
-        class="flex min-h-0 min-w-0 flex-col overflow-hidden bg-background/95 supports-backdrop-filter:bg-background/80 supports-backdrop-filter:backdrop-blur-xs [@media(prefers-reduced-transparency:reduce)]:bg-background! [@media(prefers-reduced-transparency:reduce)]:backdrop-filter-none! lg:rounded-[20px] lg:border lg:border-border/60 lg:shadow-sm"
+        class="relative isolate flex min-h-0 min-w-0 flex-col overflow-hidden lg:rounded-[26px] lg:border-[1.5px] lg:border-bridge-border lg:shadow-[var(--ds-color-bridge-jelly-shadow)]"
     >
+        <!-- 静态磨砂背景层独立于滚动视口，避免滚动时重算全屏 backdrop-filter -->
+        <div
+            aria-hidden="true"
+            class="pointer-events-none absolute inset-0 -z-10 rounded-[inherit] bg-bridge-surface supports-backdrop-filter:backdrop-blur-md [@media(prefers-reduced-transparency:reduce)]:bg-card! [@media(prefers-reduced-transparency:reduce)]:backdrop-filter-none!"
+        />
         <slot />
     </section>
 </template>

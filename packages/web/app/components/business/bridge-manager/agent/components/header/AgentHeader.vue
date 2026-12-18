@@ -43,7 +43,7 @@ onBeforeUnmount(() => { generation++ })
 </script>
 
 <template>
-    <header class="flex min-h-[52px] shrink-0 items-center gap-2 border-b border-border/50 px-3 pt-[env(safe-area-inset-top)] sm:px-6 lg:h-14 lg:pt-0">
+    <header class="flex min-h-[52px] shrink-0 items-center gap-2 border-b border-dashed border-bridge-border/90 px-3 pt-[env(safe-area-inset-top)] sm:px-6 lg:h-14 lg:pt-0">
         <slot name="leading" />
         <div class="min-w-0 flex-1">
             <form
@@ -55,7 +55,7 @@ onBeforeUnmount(() => { generation++ })
                     ref="field"
                     v-model="value"
                     :maxlength="256"
-                    class="block h-8 border-0 p-0 text-sm/5 font-medium md:text-sm/5"
+                    class="block h-8 border-0 p-0 text-sm/5 font-semibold text-bridge-ink md:text-sm/5"
                     :aria-label="t('bridge.displayName')"
                     :disabled="saving"
                     @compositionstart="composing = true"
@@ -68,7 +68,7 @@ onBeforeUnmount(() => { generation++ })
                 v-else
                 class="min-w-0"
             >
-                <h1 class="text-sm/5 font-medium">
+                <h1 class="text-sm/5 font-semibold text-bridge-ink">
                     <button
                         v-if="threadId"
                         type="button"
@@ -85,7 +85,7 @@ onBeforeUnmount(() => { generation++ })
                 </h1>
                 <p
                     v-if="subtitle"
-                    class="truncate text-[11px] leading-4 text-muted-foreground lg:hidden"
+                    class="truncate text-[11px] leading-4 text-bridge-muted lg:hidden"
                 >
                     {{ subtitle }}
                 </p>
