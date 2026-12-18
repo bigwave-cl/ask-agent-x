@@ -219,3 +219,21 @@ test('keeps ticking between command cards and freezes at interrupted turn time',
     }
     finally { scope.stop(); vi.useRealTimers() }
 })
+
+test('preserves unchanged reasoningItems array references across prepended older pages', async () => {
+    const t1Reasoning = message('r1', { turnId: 't1', kind: 'reasoning' })
+    const t1Reply = message('a1', { turnId: 't1', phase: 'final_answer' })
+    const olderUser = message('u0', { turnId: 't0', role: 'user' })
+    const { messages, model, scope } = details([t1Reasoning, t1Reply])
+    try {
+        const beforeDetail = model.turns.value.get('turn:t1')!
+        const beforeArray = beforeDetail.reasoningItems
+        const beforeSet = beforeDetail.reasoningItemSet
+        messages.value = [olderUser, t1Reasoning, t1Reply]
+        await nextTick()
+        const afterDetail = model.turns.value.get('turn:t1')!
+        expect(afterDetail.reasoningItems).toBe(beforeArray)
+        expect(afterDetail.reasoningItemSet).toBe(beforeSet)
+    }
+    finally { scope.stop() }
+})

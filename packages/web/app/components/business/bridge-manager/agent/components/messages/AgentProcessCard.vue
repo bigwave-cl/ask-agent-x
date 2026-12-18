@@ -29,13 +29,24 @@ let closingTimer: ReturnType<typeof setTimeout> | undefined
 const contentId = useId()
 /** 输出保留原始字符与换行。 */
 const commandOutput = computed(() => props.item.tool?.output || props.item.content)
-/** 关闭的详情结束过渡后释放高亮。 */
+/** 非命令过程项统一回退读取 tool.output，避免 webSearch 等工具展开为空白。 */
+const processText = computed(() => props.item.content || props.item.tool?.output || '')
+/** 仅当存在可展示的详情内容时才开放展开与折叠抽屉。 */
+const hasDetails = computed(() => Boolean(
+    props.item.plan?.length
+    || props.item.tool?.files?.length
+    || (props.item.kind === 'command' && (props.item.tool?.command || commandOutput.value || props.item.tool?.exitCode != null))
+    || (props.item.kind !== 'command' && processText.value),
+))
+/** 关闭的详情结束过渡后释放高亮与嵌套 DOM。 */
 function finishClosing(): void {
     clearTimeout(closingTimer)
+    closingTimer = undefined
     closing.value = false
 }
 /** 切换后触发高度与透明度过渡。 */
 function toggle(): void {
+    if (!hasDetails.value) return
     finishClosing()
     if (expanded.value && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
         closing.value = true
@@ -44,6 +55,12 @@ function toggle(): void {
     expanded.value = !expanded.value
     emit('render-complete', { messageId: props.item.id })
 }
+watch(hasDetails, details => {
+    if (!details) {
+        expanded.value = false
+        finishClosing()
+    }
+})
 /** 主体高度过渡结束后补测布局，避免列表锁底时停在动画起点。 */
 function handleTransitionEnd(event: TransitionEvent): void {
     if (event.propertyName === 'grid-template-rows') {
@@ -57,10 +74,11 @@ onBeforeUnmount(finishClosing)
 <template>
     <div
         class="text-sm"
-        :class="item.kind === 'command' ? 'command-card' : 'rounded-2xl border border-bridge-process-border bg-bridge-process-surface'"
+        :class="item.kind === 'command' ? 'command-card' : 'rounded-2xl border-[1.5px] border-bridge-process-border bg-bridge-process-surface'"
         :data-command-status="item.kind === 'command' ? item.status : undefined"
     >
         <button
+            v-if="hasDetails"
             type="button"
             class="process-summary flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-3 text-start text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
             :aria-expanded="expanded"
@@ -86,6 +104,24 @@ onBeforeUnmount(finishClosing)
             />
         </button>
         <div
+            v-else
+            class="process-summary flex w-full items-center gap-2.5 px-3.5 py-3 text-start text-muted-foreground"
+        >
+            <span
+                class="process-icon inline-grid shrink-0 place-items-center"
+                aria-hidden="true"
+            >
+                <Icon
+                    :name="statusIcon"
+                    class="size-4"
+                    :class="{ 'animate-spin motion-reduce:animate-none': item.status === 'inProgress', 'text-destructive': item.status === 'failed' }"
+                />
+            </span>
+            <span class="min-w-0 flex-1 truncate font-medium">{{ label }}</span>
+            <span class="process-status text-[11px] opacity-70">{{ t(`bridge.conversation.${item.status}`) }}</span>
+        </div>
+        <div
+            v-if="hasDetails"
             :id="contentId"
             class="grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none"
             :class="expanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'"
@@ -93,7 +129,10 @@ onBeforeUnmount(finishClosing)
             @transitionend.self="handleTransitionEnd"
         >
             <div class="min-h-0 overflow-hidden">
-                <div class="process-body px-3.5 pb-3.5">
+                <div
+                    v-if="expanded || closing"
+                    class="process-body px-3.5 pb-3.5"
+                >
                     <ol
                         v-if="item.plan?.length"
                         class="space-y-2"
@@ -140,7 +179,7 @@ onBeforeUnmount(finishClosing)
                                 aria-hidden="true"
                             >$</span>
                             <pre class="min-w-0 flex-1 overflow-x-auto whitespace-pre-wrap [overflow-wrap:anywhere]"><AgentCommandText
-                        v-if="(expanded || closing) && processVisible"
+                        v-if="processVisible"
                         :command="item.tool.command"
                             /><code v-else>{{ item.tool.command }}</code></pre>
                         </div>
@@ -162,8 +201,8 @@ onBeforeUnmount(finishClosing)
                         </p>
                     </div>
                     <BusMdcRender
-                        v-else-if="item.content"
-                        :value="item.content"
+                        v-else-if="processText"
+                        :value="processText"
                         :cache-key="item.id"
                         @resolve="emit('render-complete', { messageId: item.id })"
                     />
@@ -175,13 +214,13 @@ onBeforeUnmount(finishClosing)
 
 <style scoped>
 .command-card {
-    --command-shell: oklch(0.27 0.055 257);
-    --command-result: oklch(0.17 0.038 258);
+    --command-shell: #102a38;
+    --command-result: #0a1b25;
     --command-text: var(--ds-color-text-white);
-    --command-muted: oklch(0.78 0.025 255);
-    --command-accent: oklch(0.80 0.12 244);
-    --command-line: color-mix(in srgb, var(--command-text) 14%, transparent);
-    --command-chip: color-mix(in srgb, var(--command-accent) 12%, transparent);
+    --command-muted: #8ec5d2;
+    --command-accent: #2dd4bf;
+    --command-line: color-mix(in srgb, var(--command-accent) 26%, transparent);
+    --command-chip: color-mix(in srgb, var(--command-accent) 14%, transparent);
     --ds-color-text-secondary: var(--command-text);
     --ds-color-code-comment: var(--command-muted);
     --ds-color-code-keyword: var(--command-accent);
@@ -191,8 +230,8 @@ onBeforeUnmount(finishClosing)
     --ds-color-code-attribute: oklch(0.82 0.09 300);
     --ds-color-code-meta: var(--command-muted);
     min-width: 0;
-    border: 1px solid var(--command-line);
-    border-radius: 1rem;
+    border: 1.5px solid var(--command-line);
+    border-radius: 1.25rem;
     background: var(--command-shell);
     color: var(--command-text);
 }

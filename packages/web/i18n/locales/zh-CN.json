@@ -1136,7 +1136,9 @@
       "connecting": "正在连接",
       "reconnecting": "正在重新连接",
       "streamError": "消息连接暂时不可用，请稍后重试",
-      "stop": "停止生成"
+      "stop": "停止生成",
+      "anchorNav": "消息锚点导航",
+      "jumpToMessage": "跳转到消息：{title}"
     },
     "refreshingGroups": "正在刷新…",
     "groupsRefreshed": "飞书群列表已刷新",

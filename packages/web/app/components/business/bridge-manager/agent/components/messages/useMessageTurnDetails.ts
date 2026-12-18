@@ -17,6 +17,8 @@ interface TurnDetails {
     replyStartedAt: number | null
     /** 公开过程面板的可访问标识，包含工具卡。 */
     reasoningItems: string[]
+    /** 公开过程面板标识集合，供卡片 O(1) 成员判定。 */
+    reasoningItemSet: ReadonlySet<string>
 }
 
 /** 公开思考与助手阶段消息共享同一轮的折叠面板。 */
@@ -84,6 +86,9 @@ export function useMessageTurnDetails(
     /** 一次只有活跃轮次能驱动计时。 */
     const activeKey = computed(() => activeTurn.value?.status === 'inProgress' ? currentKey.value : null)
 
+    /** 缓存各轮次上一次的 reasoningItems 引用，避免分页前插时触发未变化卡片重渲染。 */
+    let previousReasoningByTurn = new Map<string, { items: string[], set: ReadonlySet<string> }>()
+
     /** 按消息顺序收集公开过程面板与可信的起止时间。 */
     const turns = computed(() => {
         const results = new Map<string, TurnDetails>()
@@ -97,6 +102,7 @@ export function useMessageTurnDetails(
                 replyStarted: false,
                 replyStartedAt: null,
                 reasoningItems: [],
+                reasoningItemSet: new Set(),
             }
             results.set(key, detail)
             detail.turnStartedAt ??= readMessageTime(item.turnStartedAt)
@@ -114,6 +120,25 @@ export function useMessageTurnDetails(
                 detail.hasFinalAnswer ||= hasText
             }
         }
+        const nextCache = new Map<string, { items: string[], set: ReadonlySet<string> }>()
+        for (const [key, detail] of results) {
+            const previous = previousReasoningByTurn.get(key)
+            if (
+                previous
+                && previous.items.length === detail.reasoningItems.length
+                && previous.items.every((id, index) => id === detail.reasoningItems[index])
+            ) {
+                detail.reasoningItems = previous.items
+                detail.reasoningItemSet = previous.set
+                nextCache.set(key, previous)
+            }
+            else {
+                const set = new Set(detail.reasoningItems)
+                detail.reasoningItemSet = set
+                nextCache.set(key, { items: detail.reasoningItems, set })
+            }
+        }
+        previousReasoningByTurn = nextCache
         return results
     })
 

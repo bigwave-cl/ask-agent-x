@@ -4,6 +4,35 @@ import Button from '@/components/ui/button/Button.vue'
 import { useCopyText } from '@/composables/useCopyText'
 import { readMessageTime } from './useMessageTurnDetails'
 
+/** 模块级缓存日期格式化器，避免每条消息重复构造 Intl.DateTimeFormat。 */
+const dateFormatterCache = new Map<string, Intl.DateTimeFormat>()
+
+/**
+ * 按语言与跨日状态复用 Intl.DateTimeFormat 格式化消息时间。
+ *
+ * @param localeValue 当前界面语言。
+ * @param date 待格式化日期。
+ * @param sameDay 是否与当前为同一日历天。
+ * @param sameYear 是否与当前为同一年。
+ * @returns 格式化后的本地时间字符串。
+ */
+function formatToolbarTime(localeValue: string, date: Date, sameDay: boolean, sameYear: boolean): string {
+    const mode = sameDay ? 'day' : sameYear ? 'year' : 'full'
+    const cacheKey = `${localeValue}:${mode}`
+    let formatter = dateFormatterCache.get(cacheKey)
+    if (!formatter) {
+        const options: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }
+        if (!sameDay) {
+            options.month = 'short'
+            options.day = 'numeric'
+            if (!sameYear) options.year = 'numeric'
+        }
+        formatter = new Intl.DateTimeFormat(localeValue, options)
+        dateFormatterCache.set(cacheKey, formatter)
+    }
+    return formatter.format(date)
+}
+
 /** 正文消息及其记录时间。 */
 const props = defineProps<{ /** 当前消息。 */ item: BridgeConversationItem }>()
 /** 工具栏文案与本地时间格式。 */
@@ -29,13 +58,7 @@ const formattedTime = computed(() => {
     const today = referenceDay.value
     const sameYear = date.getFullYear() === today.getFullYear()
     const sameDay = sameYear && date.getMonth() === today.getMonth() && date.getDate() === today.getDate()
-    const options: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }
-    if (!sameDay) {
-        options.month = 'short'
-        options.day = 'numeric'
-        if (!sameYear) options.year = 'numeric'
-    }
-    return new Intl.DateTimeFormat(locale.value, options).format(date)
+    return formatToolbarTime(locale.value, date, sameDay, sameYear)
 })
 /** 使用工作台现有的复制能力。 */
 async function copyMessage(event: MouseEvent): Promise<void> {

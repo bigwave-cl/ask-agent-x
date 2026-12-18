@@ -124,4 +124,146 @@ describe('消息列表布局', () => {
         await nextTick()
         expect([...layout.enteringKeys.value]).toEqual([])
     })
+
+    it('非锁底且无分页锚点时跳过无效动画帧调度', async () => {
+        const schedule = vi.fn(() => 1)
+        vi.stubGlobal('requestAnimationFrame', schedule)
+        vi.stubGlobal('cancelAnimationFrame', vi.fn())
+        const viewport = { scrollHeight: 1000, scrollTop: 200, clientHeight: 200, addEventListener: vi.fn(), removeEventListener: vi.fn() }
+        const messages = ref<BridgeConversationItem[]>([])
+        const core = { threadId: ref('one'), historyHub: { messages, loading: ref(false), loadingMore: ref(false), loadHistory: vi.fn() } } as unknown as BridgeAgentCore
+        const layout = useMessageListRendering(core)
+        layout.scroll.value = { getViewportElement: () => viewport } as unknown as NonNullable<typeof layout.scroll.value>
+        hooks.mounted.forEach(callback => callback())
+        const measure = viewport.addEventListener.mock.calls[0]![1] as () => void
+        measure()
+        expect(layout.pinned.value).toBe(false)
+        schedule.mockClear()
+        layout.resolveLayout()
+        messages.value = [{ id: 'tail', content: 'next' } as BridgeConversationItem]
+        await nextTick()
+        expect(schedule).not.toHaveBeenCalled()
+    })
+
+    it('高度异步增长时保持程序化锁底，向上滚动或主动 unpin 时立即取消锁底', () => {
+        let pending: (() => void) | undefined
+        vi.stubGlobal('requestAnimationFrame', (callback: () => void) => { pending = callback; return 1 })
+        vi.stubGlobal('cancelAnimationFrame', () => { pending = undefined })
+        const viewport = { scrollHeight: 1000, scrollTop: 0, clientHeight: 200, addEventListener: vi.fn(), removeEventListener: vi.fn() }
+        const core = { threadId: ref('one'), historyHub: { messages: ref([]), loading: ref(false), loadingMore: ref(false), loadHistory: vi.fn() } } as unknown as BridgeAgentCore
+        const layout = useMessageListRendering(core)
+        layout.scroll.value = { getViewportElement: () => viewport } as unknown as NonNullable<typeof layout.scroll.value>
+        hooks.mounted.forEach(callback => callback())
+        // 首次锁底设置 scrollTop=1000（浏览器中相当于最大滚动位置），此时异步撑高使距底部 >= 80px，但不应误取消锁底。
+        pending?.()
+        expect(viewport.scrollTop).toBe(1000)
+        const measure = viewport.addEventListener.mock.calls[0]![1] as () => void
+        viewport.scrollHeight = 1400
+        measure()
+        expect(layout.pinned.value).toBe(true)
+
+        // 当用户实际向上滚动（scrollTop < lastScrollTop）时，应立即退出锁底。
+        viewport.scrollTop = 900
+        measure()
+        expect(layout.pinned.value).toBe(false)
+
+        // 恢复锁底后调用 unpin() 应立即取消锁底与待执行帧。
+        layout.latest()
+        expect(layout.pinned.value).toBe(true)
+        layout.unpin()
+        expect(layout.pinned.value).toBe(false)
+        expect(pending).toBeUndefined()
+    })
+
+    it('向上滚动到顶部窗口时自动触发更早分页并保持阅读位置', async () => {
+        let pending: (() => void) | undefined
+        vi.stubGlobal('requestAnimationFrame', (callback: () => void) => { pending = callback; return 1 })
+        vi.stubGlobal('cancelAnimationFrame', () => { pending = undefined })
+        const viewport = { scrollHeight: 1200, scrollTop: 300, clientHeight: 200, addEventListener: vi.fn(), removeEventListener: vi.fn() }
+        const messages = ref([{ id: 'm1', content: 'hi' } as BridgeConversationItem])
+        const loading = ref(false)
+        const loadingMore = ref(false)
+        const nextCursor = ref<string | null>('cursor-1')
+        const loadHistory = vi.fn(() => { loadingMore.value = true; return Promise.resolve() })
+        const core = { threadId: ref('one'), historyHub: { messages, loading, loadingMore, nextCursor, loadHistory } } as unknown as BridgeAgentCore
+        const layout = useMessageListRendering(core)
+        layout.scroll.value = { getViewportElement: () => viewport } as unknown as NonNullable<typeof layout.scroll.value>
+        hooks.mounted.forEach(callback => callback())
+        const measure = viewport.addEventListener.mock.calls[0]![1] as () => void
+
+        // 仍在阈值外（100px > 48px）不触发，回到顶部窗口（<= 48px）自动触发一次分页。
+        viewport.scrollTop = 100
+        measure()
+        expect(loadHistory).not.toHaveBeenCalled()
+
+        viewport.scrollTop = 32
+        measure()
+        expect(loadHistory).toHaveBeenCalledExactlyOnceWith(true)
+
+        // 加载完成后通过分页锚点还原视口阅读位置。
+        viewport.scrollHeight = 1700
+        nextCursor.value = 'cursor-2'
+        loadingMore.value = false
+        await nextTick()
+        await nextTick()
+        pending?.()
+        expect(viewport.scrollTop).toBe(532)
+    })
+
+    it('同一游标未推进、正在加载、无游标、向下滚动或锚点跳转期间不重复触顶拉取', () => {
+        vi.stubGlobal('requestAnimationFrame', () => 1)
+        vi.stubGlobal('cancelAnimationFrame', vi.fn())
+        const viewport = { scrollHeight: 1200, scrollTop: 200, clientHeight: 200, addEventListener: vi.fn(), removeEventListener: vi.fn() }
+        const messages = ref([{ id: 'm1', content: 'hi' } as BridgeConversationItem])
+        const loading = ref(false)
+        const loadingMore = ref(false)
+        const nextCursor = ref<string | null>('cursor-1')
+        const loadHistory = vi.fn()
+        const core = { threadId: ref('one'), historyHub: { messages, loading, loadingMore, nextCursor, loadHistory } } as unknown as BridgeAgentCore
+        const layout = useMessageListRendering(core)
+        layout.scroll.value = { getViewportElement: () => viewport } as unknown as NonNullable<typeof layout.scroll.value>
+        hooks.mounted.forEach(callback => callback())
+        const measure = viewport.addEventListener.mock.calls[0]![1] as () => void
+        const wheel = viewport.addEventListener.mock.calls[1]![1] as (event: { deltaY: number }) => void
+
+        // 锚点跳转后即使落在顶部（0..48px），未收到用户滚轮/触屏前也抑制自动拉取。
+        layout.unpin()
+        viewport.scrollTop = 12
+        measure()
+        expect(loadHistory).not.toHaveBeenCalled()
+
+        // 用户主动向上滚轮后再向上触顶才触发。
+        wheel({ deltaY: -40 })
+        viewport.scrollTop = 200
+        measure()
+        viewport.scrollTop = 20
+        measure()
+        expect(loadHistory).toHaveBeenCalledTimes(1)
+
+        // 同一游标（未离开 >96px 重臂区）再次上滑到顶部时不重复请求。
+        viewport.scrollTop = 10
+        measure()
+        expect(loadHistory).toHaveBeenCalledTimes(1)
+
+        // 向下滚动到 40px 同样不触发；无游标或正在加载也不触发。
+        viewport.scrollTop = 40
+        measure()
+        expect(loadHistory).toHaveBeenCalledTimes(1)
+
+        // 离开顶部 > 96px 并重新 arm 后，若游标仍存在且为空闲可重拉；无游标/loading 则忽略。
+        viewport.scrollTop = 120
+        measure()
+        loading.value = true
+        viewport.scrollTop = 10
+        measure()
+        expect(loadHistory).toHaveBeenCalledTimes(1)
+
+        loading.value = false
+        viewport.scrollTop = 120
+        measure()
+        nextCursor.value = null
+        viewport.scrollTop = 10
+        measure()
+        expect(loadHistory).toHaveBeenCalledTimes(1)
+    })
 })

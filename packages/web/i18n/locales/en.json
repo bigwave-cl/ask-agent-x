@@ -1136,7 +1136,9 @@
       "connecting": "Connecting",
       "reconnecting": "Reconnecting",
       "streamError": "The message stream is unavailable. Please retry shortly.",
-      "stop": "Stop generating"
+      "stop": "Stop generating",
+      "anchorNav": "Message anchors",
+      "jumpToMessage": "Jump to message: {title}"
     },
     "refreshingGroups": "Refreshing…",
     "groupsRefreshed": "Feishu group list refreshed",
