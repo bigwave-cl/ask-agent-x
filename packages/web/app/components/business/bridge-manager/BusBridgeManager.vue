@@ -303,7 +303,7 @@ onUnmounted(() => { active = false; navigationGeneration++ })
                             variant="ghost"
                             size="icon"
                             class="rounded-full text-bridge-muted hover:bg-bridge-surface-subtle hover:text-bridge-ink"
-                            :aria-label="t('common.closeNavigation')"
+                            :aria-label="t('layout.closeNavigation')"
                             @click="mobileDrawerOpen = false"
                         >
                             <Icon name="askx-actions:close" />
